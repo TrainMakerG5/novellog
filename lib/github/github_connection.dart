@@ -246,7 +246,11 @@ class GitHubConnection {
       'refresh_token': refreshToken,
     });
     if (data['error'] != null) throw _reconnect;
-    final refreshed = _sessionFromToken(data, session.login);
+    final refreshed = _sessionFromToken(
+      data,
+      session.login,
+      fallbackRefreshToken: session.refreshToken,
+    );
     await _save(refreshed);
     return refreshed;
   }
@@ -304,12 +308,17 @@ class GitHubConnection {
     return _decode(utf8Body: response.bodyBytes);
   }
 
-  _Session _sessionFromToken(Map<String, dynamic> data, String login) {
+  _Session _sessionFromToken(
+    Map<String, dynamic> data,
+    String login, {
+    String? fallbackRefreshToken,
+  }) {
     final lifetime = _seconds(data, 'expires_in');
     return _Session(
       login: login,
       token: _requiredString(data, 'access_token'),
-      refreshToken: _optionalString(data['refresh_token']),
+      refreshToken:
+          _optionalString(data['refresh_token']) ?? fallbackRefreshToken,
       expires: lifetime == null ? null : _now().add(lifetime),
     );
   }

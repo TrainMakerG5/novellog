@@ -29,6 +29,7 @@ class FileList extends StatefulWidget {
 
 class _FileListState extends State<FileList> {
   List<FileSystemEntity> _entries = const [];
+  bool _hasGit = false;
   String? _loadError;
 
   @override
@@ -49,20 +50,24 @@ class _FileListState extends State<FileList> {
   }
 
   void _reload() {
+    final hasGit = widget.library.hasGitDirectory(widget.project);
     try {
       final loaded = widget.library.entries(widget.directory);
       setState(() {
         _entries = loaded;
+        _hasGit = hasGit;
         _loadError = null;
       });
     } on LibraryException catch (error) {
       setState(() {
         _entries = const [];
+        _hasGit = hasGit;
         _loadError = error.message;
       });
     } on FileSystemException {
       setState(() {
         _entries = const [];
+        _hasGit = hasGit;
         _loadError = 'ファイル一覧を読み込めませんでした。';
       });
     }
@@ -182,7 +187,7 @@ class _FileListState extends State<FileList> {
       appBar: AppBar(
         title: Text(p.basename(widget.directory.path)),
         actions: [
-          if (widget.library.hasGitDirectory(widget.project))
+          if (_hasGit)
             IconButton(
               tooltip: '変更とコミット',
               onPressed: () => Navigator.of(context).push<void>(

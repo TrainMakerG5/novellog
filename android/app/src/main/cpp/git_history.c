@@ -53,7 +53,9 @@ static int stage_changes(git_index *index, git_diff *diff)
 {
     for (size_t i = 0; i < git_diff_num_deltas(diff); ++i) {
         const git_diff_delta *delta = git_diff_get_delta(diff, i);
-        if (skip_path(delta->new_file.path) ||
+        const char *path = delta->status == GIT_DELTA_DELETED
+            ? delta->old_file.path : delta->new_file.path;
+        if (skip_path(path) ||
             delta->old_file.mode == GIT_FILEMODE_COMMIT ||
             delta->new_file.mode == GIT_FILEMODE_COMMIT ||
             delta->old_file.mode == GIT_FILEMODE_LINK ||
@@ -62,8 +64,8 @@ static int stage_changes(git_index *index, git_diff *diff)
         }
 
         int result = delta->status == GIT_DELTA_DELETED
-            ? git_index_remove_bypath(index, delta->old_file.path)
-            : git_index_add_bypath(index, delta->new_file.path);
+            ? git_index_remove_bypath(index, path)
+            : git_index_add_bypath(index, path);
         if (result < 0) {
             return result;
         }

@@ -219,6 +219,38 @@ void main() {
     expect(storage.values.single, contains('test-refresh-renewed'));
   });
 
+  test('更新応答に refresh_token が無い場合は既存の更新トークンを維持する', () async {
+    final github = connection((request) async {
+      switch (request.url.path) {
+        case '/login/device/code':
+          return json(deviceResponse);
+        case '/login/oauth/access_token':
+          if (request.bodyFields['grant_type'] == 'refresh_token') {
+            return json({
+              'access_token': 'test-token-renewed',
+              'expires_in': 3600,
+            });
+          }
+          return json(tokenResponse);
+        case '/user':
+          return json({'login': 'author-test'});
+        case '/user/installations':
+          expect(request.headers['authorization'], 'Bearer test-token-renewed');
+          return json({'installations': []});
+        default:
+          fail('想定外のリクエストです。');
+      }
+    });
+    await github.finishSignIn(
+      await github.startSignIn(),
+      cancelled: () => false,
+    );
+    now = now.add(const Duration(hours: 1));
+    expect(await github.repositories(), isEmpty);
+    final storage = await const FlutterSecureStorage().readAll();
+    expect(storage.values.single, contains('test-refresh'));
+  });
+
   test('サーバー応答の本文をエラーメッセージに含めない', () async {
     final github = connection(
       (request) async =>

@@ -32,6 +32,10 @@ jobs:
             - run: dart format --output=none --set-exit-if-changed lib test
             - run: flutter analyze
             - run: flutter test
+            - run: |
+                  cmake -S android/app/src/main/cpp -B build/git-native -DNOVELLOG_NATIVE_TESTS=ON
+                  cmake --build build/git-native --parallel
+                  ctest --test-dir build/git-native --output-on-failure
             - run: flutter build apk --debug --dart-define="NOVELLOG_GITHUB_CLIENT_ID=$NOVELLOG_GITHUB_CLIENT_ID"
               env:
                   NOVELLOG_GITHUB_CLIENT_ID: ${{ vars.NOVELLOG_GITHUB_CLIENT_ID }}

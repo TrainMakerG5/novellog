@@ -112,6 +112,7 @@ class _GitHubPageState extends State<GitHubPage> {
     await _connection.disconnect();
     if (mounted) {
       setState(() {
+        _loadingSession = false;
         _login = null;
         _repositories = null;
       });
@@ -209,12 +210,17 @@ class _GitHubPageState extends State<GitHubPage> {
           children: [
             if (!_connection.isConfigured)
               const Text('このビルドでは GitHub App のクライアント ID が設定されていません。')
-            else if (_loadingSession)
+            else if (_loadingSession) ...[
               TextButton(
                 onPressed: _busy ? null : _loadSession,
                 child: const Text('連携情報を読み込む'),
-              )
-            else if (code != null) ...[
+              ),
+              if (_error != null)
+                TextButton(
+                  onPressed: _busy ? null : _disconnect,
+                  child: const Text('この端末の連携情報を削除'),
+                ),
+            ] else if (code != null) ...[
               const Text('ブラウザーで GitHub を開き、次のコードを入力してください。'),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
