@@ -8,7 +8,8 @@ import 'ui/project_list_page.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final documents = await getApplicationDocumentsDirectory();
-  runApp(NovellogApp(library: LocalLibrary(documents)));
+  final library = LocalLibrary(documents)..cleanupInterruptedImports();
+  runApp(NovellogApp(library: library));
 }
 
 /// Novellog アプリのルートウィジェットです。テーマ設定と言語構成を管理します。

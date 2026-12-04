@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:novellog/github/git_cloner.dart';
 import 'package:novellog/github/github_connection.dart';
 
 void main() {
@@ -107,6 +109,50 @@ void main() {
     expect(await github.connectedLogin(), isNull);
   });
 
+  test('ブランチを複数ページから取得し、選んだブランチをクローンに渡す', () async {
+    final github = connection((request) async {
+      switch (request.url.path) {
+        case '/login/device/code':
+          return json(deviceResponse);
+        case '/login/oauth/access_token':
+          return json(tokenResponse);
+        case '/user':
+          return json({'login': 'author-test'});
+        case '/repos/author-test/drafts/branches':
+          expect(request.headers['authorization'], 'Bearer test-token');
+          final branches = request.url.queryParameters['page'] == '1'
+              ? List.generate(100, (index) => {'name': 'draft-$index'})
+              : [
+                  {'name': '原稿/改稿'},
+                ];
+          return http.Response.bytes(utf8.encode(jsonEncode(branches)), 200);
+        default:
+          fail('想定外のリクエストです。');
+      }
+    });
+    await github.finishSignIn(
+      await github.startSignIn(),
+      cancelled: () => false,
+    );
+    const repository = GitHubRepository(
+      fullName: 'author-test/drafts',
+      isPrivate: true,
+      defaultBranch: 'master',
+    );
+    final branches = await github.branches(repository);
+    expect(branches, hasLength(101));
+    final cloner = _RecordingCloner();
+    await github.clone(
+      repository,
+      branches.last,
+      Directory('/tmp/test-clone'),
+      cloner,
+    );
+    expect(cloner.url.toString(), 'https://github.com/author-test/drafts.git');
+    expect(cloner.branch, '原稿/改稿');
+    expect(cloner.token, 'test-token');
+  });
+
   test('キャンセル後に到着した認証結果を保存しない', () async {
     var cancelled = false;
     final github = connection((request) async {
@@ -189,4 +235,22 @@ void main() {
       ),
     );
   });
+}
+
+class _RecordingCloner implements GitCloner {
+  late Uri url;
+  late String branch;
+  late String token;
+
+  @override
+  Future<void> clone({
+    required Uri url,
+    required String branch,
+    required Directory destination,
+    required String token,
+  }) async {
+    this.url = url;
+    this.branch = branch;
+    this.token = token;
+  }
 }

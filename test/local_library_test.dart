@@ -18,6 +18,48 @@ void main() {
 
   tearDown(() => root.deleteSync(recursive: true));
 
+  test('クローン完了時だけプロジェクトを登録し、Git 内部項目を一覧から除外する', () async {
+    final imported = await library.importProject('霧の庭', (checkout) async {
+      expect(library.projects().map((entry) => entry.path), [project.path]);
+      Directory(p.join(checkout.path, '.git')).createSync(recursive: true);
+      File(p.join(checkout.path, '序章.md')).writeAsStringSync('庭に霧が降りた。');
+    });
+    expect(library.projects(), hasLength(2));
+    final entries = library.entries(imported);
+    expect(entries, hasLength(1));
+    expect(library.read(entries.single as File).text, '庭に霧が降りた。');
+  });
+
+  test('失敗したクローンを片付け、完了時に同名作品が現れても上書きしない', () async {
+    late Directory checkoutPath;
+    await expectLater(
+      library.importProject('霧の庭', (checkout) async {
+        checkoutPath = checkout;
+        checkout.createSync();
+        throw const LibraryException('通信が切断されました。');
+      }),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(checkoutPath.parent.existsSync(), isFalse);
+    expect(library.projects(), hasLength(1));
+
+    await expectLater(
+      library.importProject('霧の庭', (checkout) async {
+        Directory(p.join(checkout.path, '.git')).createSync(recursive: true);
+        final existing = library.createProject('霧の庭');
+        library.createDraft(existing, '原稿.txt').writeAsStringSync('保存済み原稿');
+      }),
+      throwsA(isA<LibraryException>()),
+    );
+    final existing = library.projects().singleWhere(
+      (item) => p.basename(item.path) == '霧の庭',
+    );
+    expect(
+      library.read(library.entries(existing).single as File).text,
+      '保存済み原稿',
+    );
+  });
+
   test('UTF-8 BOM と CRLF を保存時に維持する', () {
     final file = library.createDraft(project, '冒頭.md');
     file.writeAsBytesSync([239, 187, 191, ...utf8.encode('一行目\r\n二行目')]);

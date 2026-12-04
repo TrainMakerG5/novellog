@@ -131,6 +131,7 @@ class LocalLibrary {
   final Directory root;
 
   static const String _stagingPrefix = '.novellog-save-';
+  static const String _importPrefix = '.novellog-import-';
 
   static final RegExp _invalidNameChars = RegExp(r'[<>:"/\\|?*\x00-\x1f]');
 
@@ -221,6 +222,50 @@ class LocalLibrary {
   Directory createProject(String name) {
     _projects.createSync(recursive: true);
     return Directory(_available(_projects, name))..createSync();
+  }
+
+  /// クローンが完了してから、作業ツリー全体を作品一覧に登録します。
+  Future<Directory> importProject(
+    String name,
+    Future<void> Function(Directory checkout) populate,
+  ) async {
+    _projects.createSync(recursive: true);
+    _available(_projects, name);
+    final staging = _projects.createTempSync(_importPrefix);
+    final checkout = Directory(p.join(staging.path, 'checkout'));
+    try {
+      await populate(checkout);
+      if (FileSystemEntity.typeSync(checkout.path, followLinks: false) !=
+              FileSystemEntityType.directory ||
+          FileSystemEntity.typeSync(
+                p.join(checkout.path, '.git'),
+                followLinks: false,
+              ) !=
+              FileSystemEntityType.directory) {
+        throw const LibraryException('クローンしたリポジトリを開けませんでした。');
+      }
+      return checkout.renameSync(_available(_projects, name));
+    } finally {
+      _deleteIfExists(staging);
+    }
+  }
+
+  /// 起動時に前回中断されたクローンの一時領域を掃除します。
+  void cleanupInterruptedImports() {
+    try {
+      if (FileSystemEntity.typeSync(_projects.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return;
+      }
+      for (final entry in _projects.listSync(followLinks: false)) {
+        if (entry is Directory &&
+            p.basename(entry.path).startsWith(_importPrefix)) {
+          _deleteIfExists(entry);
+        }
+      }
+    } on FileSystemException {
+      // 一時領域の一覧を読めない場合もアプリを起動できます。
+    }
   }
 
   /// プロジェクト名を変更し、最近開いた一覧の記録も追従させます。

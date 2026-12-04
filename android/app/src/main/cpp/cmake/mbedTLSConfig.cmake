@@ -1,0 +1,4 @@
+# 同じビルド内の mbedTLS を libgit2 の検出処理に渡します。
+set(MBEDTLS_FOUND TRUE)
+set(MBEDTLS_INCLUDE_DIR "${NOVELLOG_MBEDTLS_INCLUDE_DIR}")
+set(MBEDTLS_LIBRARIES "$<BUILD_INTERFACE:mbedtls>" "$<BUILD_INTERFACE:mbedx509>" "$<BUILD_INTERFACE:mbedcrypto>")

@@ -74,6 +74,15 @@ class _ProjectListState extends State<ProjectList> {
     });
   }
 
+  Future<void> _openGitHub() async {
+    final project = await Navigator.of(context).push<Directory>(
+      MaterialPageRoute(builder: (_) => GitHubPage(library: widget.library)),
+    );
+    if (!mounted || project == null) return;
+    _reload();
+    await _open(project);
+  }
+
   Future<void> _openTrash() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(builder: (_) => TrashPage(library: widget.library)),
@@ -137,9 +146,7 @@ class _ProjectListState extends State<ProjectList> {
         actions: [
           IconButton(
             tooltip: 'GitHub 連携',
-            onPressed: () => Navigator.of(
-              context,
-            ).push<void>(MaterialPageRoute(builder: (_) => const GitHubPage())),
+            onPressed: _openGitHub,
             icon: const Icon(Icons.link_outlined),
           ),
           IconButton(

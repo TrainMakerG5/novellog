@@ -12,9 +12,9 @@ Novellog（ノベルログ）は、Git で管理する小説をスマートフ�
 
 ## GitHub 連携の試用
 
-プロジェクト一覧の「GitHub 連携」からアカウントを連携し、GitHub App に許可された公開・非公開リポジトリと既定ブランチを確認できます。リポジトリのクローンと同期は開発中です。
+プロジェクト一覧の「GitHub 連携」でアカウントを連携し、GitHub App に許可されたリポジトリを表示します。一覧でリポジトリを選び、ブランチとプロジェクト名を指定すると、クローンした原稿を端末で開けます。以降はオフラインでも編集できます。GitHub との同期は開発中です。
 
-試用にはデバイスフローを有効にした GitHub App が必要です。登録したアプリを試験対象のリポジトリにインストールし、設定画面にある公開のクライアント ID を指定してビルドします。GitHub Actions でビルドする場合はリポジトリ変数 `NOVELLOG_GITHUB_CLIENT_ID` に設定します。 [GitHub App の登録方法](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
+試用にはデバイスフローを有効にした GitHub App が必要です。登録したアプリに Contents の読み取り権限を付け、試験対象のリポジトリにインストールします。設定画面にある公開のクライアント ID を指定してビルドします。GitHub Actions でビルドする場合はリポジトリ変数 `NOVELLOG_GITHUB_CLIENT_ID` に設定します。 [GitHub App の登録方法](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
 
 ```sh
 flutter build apk --debug --dart-define=NOVELLOG_GITHUB_CLIENT_ID=YOUR_CLIENT_ID
@@ -22,7 +22,7 @@ flutter build apk --debug --dart-define=NOVELLOG_GITHUB_CLIENT_ID=YOUR_CLIENT_ID
 
 ## 開発と APK
 
-Flutter 3.35.7、JDK 17、Android SDK（および SDK ライセンス承認）が必要です。
+Flutter 3.35.7、JDK 17、Android SDK と SDK ライセンス承認、Android NDK 27.0.12077973、CMake 3.22.1 が必要です。初回の Android ビルドでは CMake が libgit2 と Mbed TLS を取得し、SHA-256 チェックサムを照合します。
 
 ```sh
 flutter pub get

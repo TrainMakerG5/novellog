@@ -10,7 +10,7 @@ Flutter と Dart で Android アプリを構築し、Material 3 を採用する�
 
 ## Git と認証
 
-Phase 2 の Git 実装は、第一候補として libgit2 と Dart FFI を採用する。C 実装を Android と将来の Windows・iOS で共有でき、HTTPS の資格情報をコールバックで渡せる点が利点である。ライセンスは GPLv2 とリンク例外が適用される。Android NDK で ABI ごとにビルドし、TLS 証明書検証、成果物のライセンス表示、ライブラリ更新を管理する。認証付きクローンと同期を実機で検証してから採用を確定する。[libgit2](https://libgit2.org/) · [資格情報 API](https://libgit2.org/docs/reference/main/credential/index.html)
+Phase 2 の Git 実装は、第一候補として libgit2 と Dart FFI を採用する。C 実装を Android と将来の Windows・iOS で共有でき、HTTPS の資格情報をコールバックで渡せる点が利点である。ライセンスは GPLv2 とリンク例外が適用される。Android NDK で ABI ごとにビルドし、TLS 証明書検証、成果物のライセンス表示、ライブラリ更新を管理する。Android 実機でのクローンと、同期処理での採用は今後検証する。[libgit2](https://libgit2.org/) · [資格情報 API](https://libgit2.org/docs/reference/main/credential/index.html)
 
 比較候補の JGit は EDL 1.0 の Java 実装であり、JVM 側の保守は容易だが、Android での依存 API 互換性の検証が必要となり、将来の iOS 対応時には別実装が求められる。Git CLI の同梱は Android 向けバイナリの配布とプロセス管理が必要になる。また、GitHub REST API はアカウントやリポジトリの列挙には有用だが、オフラインでの Git 操作を提供しない。[Eclipse JGit](https://projects.eclipse.org/projects/technology.jgit)
 
@@ -24,3 +24,11 @@ Phase 2 の Git 実装は、第一候補として libgit2 と Dart FFI を採用
 GitHub の認証とアクセス可能なリポジトリの列挙は `GitHubConnection` に集約する。Flutter の `http` で通信し、承認ページは `url_launcher` でシステムブラウザーに開く。Android での資格情報の保管には `flutter_secure_storage` を使う。クライアント ID はビルド設定から受け取り、トークンと有効期限は端末に保持する。期限が近いときは次のリポジトリ一覧取得前に更新する。デバイスフローで取得したトークンの更新にはクライアントシークレットが不要である。 [トークンの更新](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)
 
 リポジトリ一覧は GitHub App のインストールと、各インストールでユーザーに許可されたリポジトリをページ単位で取得する。リポジトリの検証に必要な最小権限から開始し、読み取り試験では Contents の読み取り、将来の Push の試験では Contents の書き込みを使う。 [インストール用 REST API](https://docs.github.com/en/rest/apps/installations)
+
+## Android でのクローン
+
+Dart の `GitCloner` を Android の MethodChannel と JNI で実装する。クローンはバックグラウンドで処理し、libgit2 1.9.7 と Mbed TLS 3.6.8 を静的リンクする。認証トークンは GitHub HTTPS 接続の認証コールバックに渡し、リモート URL には含めない。端末が信頼する CA で証明書を検証し、HTTP リダイレクトを無効にする。依存ライブラリのライセンスは APK の `assets/licenses` に同梱する。
+
+Android 向けのネイティブ構成は小さな JNI ブリッジに集約した。対応プラットフォーム追加時は同じ Dart インターフェースを使い、FFI を含む接続方法を再検討する。Git オブジェクト形式 SHA-256 には libgit2 の実験的オプションを有効にしている。SHA-1 と SHA-256 の認証付きクローンをローカル HTTPS サーバーで確認した。 [libgit2 1.9.7](https://github.com/libgit2/libgit2/releases/tag/v1.9.7)
+
+既存のプロジェクト保存領域内の非表示の一時ディレクトリに作業ツリーを書き出す。クローン完了後に衝突を再確認し、作業ツリーと `.git` を一緒にプロジェクトとして登録する。プロジェクト名の変更後も Git メタデータは作業ツリーと一緒に移動する。

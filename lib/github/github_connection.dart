@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import 'git_cloner.dart';
+
 class GitHubException implements Exception {
   const GitHubException(this.message);
 
@@ -161,6 +163,53 @@ class GitHubConnection {
     );
   }
 
+  static final _repositoryName = RegExp(r'^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$');
+
+  String _repositoryPath(GitHubRepository repository) {
+    final name = repository.fullName;
+    final shortName = name.split('/').last;
+    if (!_repositoryName.hasMatch(name) ||
+        shortName == '.' ||
+        shortName == '..') {
+      throw _invalidResponse;
+    }
+    return name;
+  }
+
+  Future<List<String>> branches(GitHubRepository repository) async {
+    final name = _repositoryPath(repository);
+    final session = await _activeSession();
+    final branches = <String>[];
+    for (var page = 1; ; page++) {
+      final request = _apiRequest('/repos/$name/branches', session.token, {
+        'per_page': '$_pageSize',
+        'page': '$page',
+      });
+      final response = await _send(request);
+      if (response is! List) throw _invalidResponse;
+      for (final item in response) {
+        branches.add(_requiredString(_object(item), 'name'));
+      }
+      if (response.length < _pageSize) return branches;
+    }
+  }
+
+  Future<void> clone(
+    GitHubRepository repository,
+    String branch,
+    Directory destination,
+    GitCloner cloner,
+  ) async {
+    final name = _repositoryPath(repository);
+    final session = await _activeSession();
+    await cloner.clone(
+      url: Uri.https('github.com', '/$name.git'),
+      branch: branch,
+      destination: destination,
+      token: session.token,
+    );
+  }
+
   Stream<Map<String, dynamic>> _pages(
     String path,
     String field,
@@ -206,7 +255,7 @@ class GitHubConnection {
     final request = http.Request('POST', Uri.https('github.com', path))
       ..headers['accept'] = 'application/json'
       ..bodyFields = body;
-    return _send(request);
+    return _send(request).then(_object);
   }
 
   Future<Map<String, dynamic>> _api(
@@ -214,17 +263,22 @@ class GitHubConnection {
     String token, [
     Map<String, String>? query,
   ]) {
-    final request =
-        http.Request('GET', Uri.https('api.github.com', path, query))
-          ..headers.addAll({
-            'accept': 'application/vnd.github+json',
-            'authorization': 'Bearer $token',
-            'x-github-api-version': '2026-03-10',
-          });
-    return _send(request);
+    return _send(_apiRequest(path, token, query)).then(_object);
   }
 
-  Future<Map<String, dynamic>> _send(http.Request request) async {
+  http.Request _apiRequest(
+    String path,
+    String token,
+    Map<String, String>? query,
+  ) =>
+      http.Request('GET', Uri.https('api.github.com', path, query))
+        ..headers.addAll({
+          'accept': 'application/vnd.github+json',
+          'authorization': 'Bearer $token',
+          'x-github-api-version': '2026-03-10',
+        });
+
+  Future<Object?> _send(http.Request request) async {
     request.followRedirects = false;
     final http.Response response;
     try {
@@ -263,7 +317,7 @@ class GitHubConnection {
   Future<_Session?> _load() async {
     final value = await _storage.read(key: _key);
     if (value == null) return null;
-    final data = _decode(utf8Body: utf8.encode(value));
+    final data = _object(_decode(utf8Body: utf8.encode(value)));
     return _Session(
       login: _requiredString(data, 'login'),
       token: _requiredString(data, 'token'),
@@ -282,13 +336,16 @@ class GitHubConnection {
     }),
   );
 
-  static Map<String, dynamic> _decode({required List<int> utf8Body}) {
+  static Object? _decode({required List<int> utf8Body}) {
     try {
-      final data = jsonDecode(utf8.decode(utf8Body));
-      if (data is Map<String, dynamic>) return data;
+      return jsonDecode(utf8.decode(utf8Body));
     } on FormatException {
       throw _invalidResponse;
     }
+  }
+
+  static Map<String, dynamic> _object(Object? data) {
+    if (data is Map<String, dynamic>) return data;
     throw _invalidResponse;
   }
 

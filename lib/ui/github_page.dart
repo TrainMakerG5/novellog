@@ -1,12 +1,19 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../github/git_cloner.dart';
 import '../github/github_connection.dart';
+import '../local_library.dart';
+import 'dialogs.dart';
 
 class GitHubPage extends StatefulWidget {
-  const GitHubPage({super.key});
+  const GitHubPage({super.key, required this.library});
+
+  final LocalLibrary library;
 
   @override
   State<GitHubPage> createState() => _GitHubPageState();
@@ -20,6 +27,7 @@ class _GitHubPageState extends State<GitHubPage> {
   );
   bool _loadingSession = true;
   bool _busy = false;
+  bool _cloning = false;
   int _signInAttempt = 0;
   String? _login;
   String? _error;
@@ -110,6 +118,57 @@ class _GitHubPageState extends State<GitHubPage> {
     }
   });
 
+  Future<void> _importRepository(GitHubRepository repository) => _run(() async {
+    final branches = await _connection.branches(repository);
+    if (!mounted) return;
+    if (branches.isEmpty) {
+      throw const GitHubException('クローンできるブランチがありません。');
+    }
+    final branch = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('ブランチを選択'),
+        children: [
+          for (final branch in branches)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, branch),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  branch == repository.defaultBranch ? '$branch（既定）' : branch,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (branch == null || !mounted) return;
+    final name = await askName(
+      context,
+      'クローン先のプロジェクト名',
+      'プロジェクト名',
+      initial: repository.fullName.split('/').last,
+      validator: widget.library.validateEntryName,
+    );
+    if (name == null || !mounted) return;
+
+    setState(() => _cloning = true);
+    try {
+      final project = await widget.library.importProject(
+        name,
+        (checkout) => _connection.clone(
+          repository,
+          branch,
+          checkout,
+          const AndroidGitCloner(),
+        ),
+      );
+      if (mounted) Navigator.of(context).pop(project);
+    } finally {
+      if (mounted) setState(() => _cloning = false);
+    }
+  });
+
   Future<void> _run(
     Future<void> Function() operation, {
     bool Function()? stillCurrent,
@@ -124,6 +183,12 @@ class _GitHubPageState extends State<GitHubPage> {
       await operation();
     } on GitHubException catch (error) {
       if (current()) setState(() => _error = error.message);
+    } on GitCloneException catch (error) {
+      if (current()) setState(() => _error = error.message);
+    } on LibraryException catch (error) {
+      if (current()) setState(() => _error = error.message);
+    } on FileSystemException {
+      if (current()) setState(() => _error = 'クローン先のフォルダに保存できませんでした。');
     } on PlatformException {
       if (current()) setState(() => _error = '端末の安全なストレージを利用できませんでした。');
     } finally {
@@ -135,83 +200,91 @@ class _GitHubPageState extends State<GitHubPage> {
   Widget build(BuildContext context) {
     final code = _deviceCode;
     final repositories = _repositories;
-    return Scaffold(
-      appBar: AppBar(title: const Text('GitHub 連携')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          if (!_connection.isConfigured)
-            const Text('このビルドでは GitHub App のクライアント ID が設定されていません。')
-          else if (_loadingSession)
-            TextButton(
-              onPressed: _busy ? null : _loadSession,
-              child: const Text('連携情報を読み込む'),
-            )
-          else if (code != null) ...[
-            const Text('ブラウザーで GitHub を開き、次のコードを入力してください。'),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: SelectableText(
-                code.userCode,
-                style: Theme.of(context).textTheme.headlineMedium,
+    return PopScope<Directory>(
+      canPop: !_cloning,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('GitHub 連携')),
+        body: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            if (!_connection.isConfigured)
+              const Text('このビルドでは GitHub App のクライアント ID が設定されていません。')
+            else if (_loadingSession)
+              TextButton(
+                onPressed: _busy ? null : _loadSession,
+                child: const Text('連携情報を読み込む'),
+              )
+            else if (code != null) ...[
+              const Text('ブラウザーで GitHub を開き、次のコードを入力してください。'),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: SelectableText(
+                  code.userCode,
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
               ),
-            ),
-            FilledButton(
-              onPressed: _openGitHub,
-              child: const Text('GitHub を開く'),
-            ),
-            TextButton(onPressed: _cancelSignIn, child: const Text('キャンセル')),
-          ] else if (_login != null) ...[
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.account_circle_outlined),
-              title: Text('@$_login'),
-              subtitle: const Text('この端末の連携アカウント'),
-            ),
-            FilledButton(
-              onPressed: _busy ? null : _loadRepositories,
-              child: Text(repositories == null ? 'リポジトリを表示' : '一覧を更新'),
-            ),
-            TextButton(
-              onPressed: _busy ? null : _disconnect,
-              child: const Text('この端末の連携情報を削除'),
-            ),
-          ] else
-            FilledButton(
-              onPressed: _busy ? null : _signIn,
-              child: const Text('GitHub アカウントと連携'),
-            ),
-          if (_busy)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
-              child: LinearProgressIndicator(),
-            ),
-          if (_error case final error?)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                error,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              FilledButton(
+                onPressed: _openGitHub,
+                child: const Text('GitHub を開く'),
               ),
-            ),
-          if (repositories != null && repositories.isEmpty)
-            const Text('表示できるリポジトリがありません。GitHub App のインストール先とアクセス権を確認してください。'),
-          if (repositories != null)
-            for (final repository in repositories)
+              TextButton(onPressed: _cancelSignIn, child: const Text('キャンセル')),
+            ] else if (_login != null) ...[
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: Icon(
-                  repository.isPrivate ? Icons.lock_outline : Icons.public,
-                ),
-                title: Text(repository.fullName),
-                subtitle: Text(
-                  [
-                    repository.isPrivate ? '非公開' : '公開',
-                    if (repository.defaultBranch case final branch?) branch,
-                  ].join(' · '),
+                leading: const Icon(Icons.account_circle_outlined),
+                title: Text('@$_login'),
+                subtitle: const Text('この端末の連携アカウント'),
+              ),
+              FilledButton(
+                onPressed: _busy ? null : _loadRepositories,
+                child: Text(repositories == null ? 'リポジトリを表示' : '一覧を更新'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : _disconnect,
+                child: const Text('この端末の連携情報を削除'),
+              ),
+            ] else
+              FilledButton(
+                onPressed: _busy ? null : _signIn,
+                child: const Text('GitHub アカウントと連携'),
+              ),
+            if (_cloning) const Text('リポジトリをクローンしています。'),
+            if (_busy)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: LinearProgressIndicator(),
+              ),
+            if (_error case final error?)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  error,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-        ],
+            if (repositories != null && repositories.isEmpty)
+              const Text(
+                '表示できるリポジトリがありません。GitHub App のインストール先とアクセス権を確認してください。',
+              ),
+            if (repositories != null)
+              for (final repository in repositories)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    repository.isPrivate ? Icons.lock_outline : Icons.public,
+                  ),
+                  title: Text(repository.fullName),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _busy ? null : () => _importRepository(repository),
+                  subtitle: Text(
+                    [
+                      repository.isPrivate ? '非公開' : '公開',
+                      if (repository.defaultBranch case final branch?) branch,
+                    ].join(' · '),
+                  ),
+                ),
+          ],
+        ),
       ),
     );
   }
