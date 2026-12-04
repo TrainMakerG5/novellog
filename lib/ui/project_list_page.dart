@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import '../local_library.dart';
 import 'dialogs.dart';
 import 'file_list_page.dart';
+import 'github_page.dart';
 import 'trash_page.dart';
 
 enum _ProjectAction { rename, trash }
@@ -134,6 +135,13 @@ class _ProjectListState extends State<ProjectList> {
       appBar: AppBar(
         title: const Text('Novellog'),
         actions: [
+          IconButton(
+            tooltip: 'GitHub 連携',
+            onPressed: () => Navigator.of(
+              context,
+            ).push<void>(MaterialPageRoute(builder: (_) => const GitHubPage())),
+            icon: const Icon(Icons.link_outlined),
+          ),
           IconButton(
             tooltip: 'ごみ箱',
             onPressed: _openTrash,

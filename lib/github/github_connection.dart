@@ -1,0 +1,328 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+
+class GitHubException implements Exception {
+  const GitHubException(this.message);
+
+  final String message;
+}
+
+class GitHubDeviceCode {
+  const GitHubDeviceCode._(
+    this.userCode,
+    this._code,
+    this._expires,
+    this._interval,
+  );
+
+  final String userCode;
+  final String _code;
+  final DateTime _expires;
+  final Duration _interval;
+}
+
+class GitHubRepository {
+  const GitHubRepository({
+    required this.fullName,
+    required this.isPrivate,
+    required this.defaultBranch,
+  });
+
+  final String fullName;
+  final bool isPrivate;
+  final String? defaultBranch;
+}
+
+class GitHubConnection {
+  GitHubConnection({
+    required this.clientId,
+    required http.Client client,
+    FlutterSecureStorage storage = const FlutterSecureStorage(),
+    DateTime Function()? now,
+    Future<void> Function(Duration)? delay,
+  }) : _client = client,
+       _storage = storage,
+       _now = now ?? DateTime.now,
+       _delay = delay ?? Future<void>.delayed;
+
+  static final devicePage = Uri.https('github.com', '/login/device');
+  static const _grant = 'urn:ietf:params:oauth:grant-type:device_code';
+  static const _pageSize = 100;
+
+  final String clientId;
+  final http.Client _client;
+  final FlutterSecureStorage _storage;
+  final DateTime Function() _now;
+  final Future<void> Function(Duration) _delay;
+
+  bool get isConfigured => clientId.isNotEmpty;
+  String get _key => 'novellog.github.session.$clientId';
+
+  Future<String?> connectedLogin() async => (await _load())?.login;
+
+  Future<void> disconnect() => _storage.delete(key: _key);
+
+  Future<GitHubDeviceCode> startSignIn() async {
+    final data = await _oauth('/login/device/code', {
+      'client_id': clientId,
+      'scope': 'offline_access',
+    });
+    final expires = _seconds(data, 'expires_in');
+    final interval = _seconds(data, 'interval');
+    if (expires == null || interval == null) throw _invalidResponse;
+    return GitHubDeviceCode._(
+      _requiredString(data, 'user_code'),
+      _requiredString(data, 'device_code'),
+      _now().add(expires),
+      interval,
+    );
+  }
+
+  Future<String?> finishSignIn(
+    GitHubDeviceCode code, {
+    required bool Function() cancelled,
+    void Function()? onAuthorized,
+  }) async {
+    var interval = code._interval;
+    while (!cancelled()) {
+      final timeLeft = code._expires.difference(_now());
+      if (timeLeft <= Duration.zero) break;
+      await _delay(interval < timeLeft ? interval : timeLeft);
+      if (cancelled()) return null;
+      if (!_now().isBefore(code._expires)) break;
+      final data = await _oauth('/login/oauth/access_token', {
+        'client_id': clientId,
+        'device_code': code._code,
+        'grant_type': _grant,
+      });
+      if (cancelled()) return null;
+      switch (data['error']) {
+        case 'authorization_pending':
+          continue;
+        case 'slow_down':
+          final minimum = _seconds(data, 'interval') ?? Duration.zero;
+          interval += const Duration(seconds: 5);
+          if (minimum > interval) interval = minimum;
+          continue;
+        case 'expired_token':
+          throw _expiredCode;
+        case 'access_denied':
+          throw const GitHubException('GitHub で連携がキャンセルされました。');
+        case null:
+          final token = _requiredString(data, 'access_token');
+          final user = await _api('/user', token);
+          if (cancelled()) return null;
+          final session = _sessionFromToken(
+            data,
+            _requiredString(user, 'login'),
+          );
+          onAuthorized?.call();
+          await _save(session);
+          return session.login;
+        default:
+          throw const GitHubException('GitHub との連携を完了できませんでした。');
+      }
+    }
+    if (cancelled()) return null;
+    throw _expiredCode;
+  }
+
+  Future<List<GitHubRepository>> repositories() async {
+    final session = await _activeSession();
+    final repositories = <String, GitHubRepository>{};
+    await for (final installation in _pages(
+      '/user/installations',
+      'installations',
+      session.token,
+    )) {
+      final id = installation['id'];
+      if (id is! int || id <= 0) throw _invalidResponse;
+      await for (final data in _pages(
+        '/user/installations/$id/repositories',
+        'repositories',
+        session.token,
+      )) {
+        final name = _requiredString(data, 'full_name');
+        final isPrivate = data['private'];
+        if (isPrivate is! bool) throw _invalidResponse;
+        repositories[name] = GitHubRepository(
+          fullName: name,
+          isPrivate: isPrivate,
+          defaultBranch: _optionalString(data['default_branch']),
+        );
+      }
+    }
+    return repositories.values.toList()..sort(
+      (a, b) => a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase()),
+    );
+  }
+
+  Stream<Map<String, dynamic>> _pages(
+    String path,
+    String field,
+    String token,
+  ) async* {
+    for (var page = 1; ; page++) {
+      final data = await _api(path, token, {
+        'per_page': '$_pageSize',
+        'page': '$page',
+      });
+      final items = data[field];
+      if (items is! List) throw _invalidResponse;
+      for (final item in items) {
+        if (item is! Map<String, dynamic>) throw _invalidResponse;
+        yield item;
+      }
+      if (items.length < _pageSize) return;
+    }
+  }
+
+  Future<_Session> _activeSession() async {
+    final session = await _load();
+    if (session == null) throw _reconnect;
+    final expires = session.expires;
+    if (expires == null ||
+        _now().add(const Duration(minutes: 1)).isBefore(expires)) {
+      return session;
+    }
+    final refreshToken = session.refreshToken;
+    if (refreshToken == null) throw _reconnect;
+    final data = await _oauth('/login/oauth/access_token', {
+      'client_id': clientId,
+      'grant_type': 'refresh_token',
+      'refresh_token': refreshToken,
+    });
+    if (data['error'] != null) throw _reconnect;
+    final refreshed = _sessionFromToken(data, session.login);
+    await _save(refreshed);
+    return refreshed;
+  }
+
+  Future<Map<String, dynamic>> _oauth(String path, Map<String, String> body) {
+    final request = http.Request('POST', Uri.https('github.com', path))
+      ..headers['accept'] = 'application/json'
+      ..bodyFields = body;
+    return _send(request);
+  }
+
+  Future<Map<String, dynamic>> _api(
+    String path,
+    String token, [
+    Map<String, String>? query,
+  ]) {
+    final request =
+        http.Request('GET', Uri.https('api.github.com', path, query))
+          ..headers.addAll({
+            'accept': 'application/vnd.github+json',
+            'authorization': 'Bearer $token',
+            'x-github-api-version': '2026-03-10',
+          });
+    return _send(request);
+  }
+
+  Future<Map<String, dynamic>> _send(http.Request request) async {
+    request.followRedirects = false;
+    final http.Response response;
+    try {
+      response = await _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 20));
+    } on TimeoutException {
+      throw _communicationError;
+    } on http.ClientException {
+      throw _communicationError;
+    } on IOException {
+      throw _communicationError;
+    }
+    if (response.statusCode == 401) throw _reconnect;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 429 ||
+          response.headers['x-ratelimit-remaining'] == '0') {
+        throw const GitHubException('GitHub の利用上限に達しました。時間をおいて再試行してください。');
+      }
+      throw const GitHubException('GitHub がリクエストを受け付けませんでした。');
+    }
+    return _decode(utf8Body: response.bodyBytes);
+  }
+
+  _Session _sessionFromToken(Map<String, dynamic> data, String login) {
+    final lifetime = _seconds(data, 'expires_in');
+    return _Session(
+      login: login,
+      token: _requiredString(data, 'access_token'),
+      refreshToken: _optionalString(data['refresh_token']),
+      expires: lifetime == null ? null : _now().add(lifetime),
+    );
+  }
+
+  Future<_Session?> _load() async {
+    final value = await _storage.read(key: _key);
+    if (value == null) return null;
+    final data = _decode(utf8Body: utf8.encode(value));
+    return _Session(
+      login: _requiredString(data, 'login'),
+      token: _requiredString(data, 'token'),
+      refreshToken: _optionalString(data['refreshToken']),
+      expires: DateTime.tryParse(_optionalString(data['expires']) ?? ''),
+    );
+  }
+
+  Future<void> _save(_Session session) => _storage.write(
+    key: _key,
+    value: jsonEncode({
+      'login': session.login,
+      'token': session.token,
+      'refreshToken': session.refreshToken,
+      'expires': session.expires?.toUtc().toIso8601String(),
+    }),
+  );
+
+  static Map<String, dynamic> _decode({required List<int> utf8Body}) {
+    try {
+      final data = jsonDecode(utf8.decode(utf8Body));
+      if (data is Map<String, dynamic>) return data;
+    } on FormatException {
+      throw _invalidResponse;
+    }
+    throw _invalidResponse;
+  }
+
+  static String _requiredString(Map<String, dynamic> data, String key) =>
+      _optionalString(data[key]) ?? (throw _invalidResponse);
+
+  static String? _optionalString(Object? value) =>
+      value is String && value.isNotEmpty ? value : null;
+
+  static Duration? _seconds(Map<String, dynamic> data, String key) {
+    final value = data[key];
+    return value is int && value > 0 ? Duration(seconds: value) : null;
+  }
+
+  static const _invalidResponse = GitHubException('連携情報を読み取れませんでした。');
+  static const _communicationError = GitHubException(
+    'GitHub に接続できませんでした。通信状態を確認してください。',
+  );
+  static const _expiredCode = GitHubException('認証コードの期限が切れました。もう一度連携してください。');
+  static const _reconnect = GitHubException(
+    'GitHub の認証が無効です。この端末の連携情報を削除し、もう一度連携してください。',
+  );
+}
+
+class _Session {
+  const _Session({
+    required this.login,
+    required this.token,
+    this.refreshToken,
+    this.expires,
+  });
+
+  final String login;
+  final String token;
+  final String? refreshToken;
+  final DateTime? expires;
+}

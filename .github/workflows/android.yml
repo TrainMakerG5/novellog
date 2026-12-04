@@ -32,7 +32,9 @@ jobs:
             - run: dart format --output=none --set-exit-if-changed lib test
             - run: flutter analyze
             - run: flutter test
-            - run: flutter build apk --debug
+            - run: flutter build apk --debug --dart-define="NOVELLOG_GITHUB_CLIENT_ID=$NOVELLOG_GITHUB_CLIENT_ID"
+              env:
+                  NOVELLOG_GITHUB_CLIENT_ID: ${{ vars.NOVELLOG_GITHUB_CLIENT_ID }}
             - id: apk
               run: |
                   name="Novellog-debug-${GITHUB_SHA::7}"

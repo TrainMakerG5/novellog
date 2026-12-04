@@ -17,3 +17,10 @@ Phase 2 の Git 実装は、第一候補として libgit2 と Dart FFI を採用
 認証の第一候補は GitHub App のデバイスフローとする。選択したリポジトリに対する Contents の読み書きと Metadata の読み取りのみを要求する。端末へのクライアント秘密情報の同梱を避け、取得したトークンは OS の安全なストレージに保管する。更新トークンの取り扱いはアプリ登録構成と合わせて検証する。OAuth App の `repo` スコープは権限範囲が広すぎるため避け、fine-grained PAT の手入力は試験導入時の候補に留める。[GitHub App のユーザー認証](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app)
 
 将来の Git インターフェースは `clone`、`status`、`commit`、`fetch`、統合、`push`、`diff`、`log` を提供し、ローカル保存処理と分離する。同期状態、認証、ディレクトリ役割の推定、作品設定の解析も、各機能の追加時に独立したモジュールとして分離する。
+
+
+## デバイスフローの実装
+
+GitHub の認証とアクセス可能なリポジトリの列挙は `GitHubConnection` に集約する。Flutter の `http` で通信し、承認ページは `url_launcher` でシステムブラウザーに開く。Android での資格情報の保管には `flutter_secure_storage` を使う。クライアント ID はビルド設定から受け取り、トークンと有効期限は端末に保持する。期限が近いときは次のリポジトリ一覧取得前に更新する。デバイスフローで取得したトークンの更新にはクライアントシークレットが不要である。 [トークンの更新](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)
+
+リポジトリ一覧は GitHub App のインストールと、各インストールでユーザーに許可されたリポジトリをページ単位で取得する。リポジトリの検証に必要な最小権限から開始し、読み取り試験では Contents の読み取り、将来の Push の試験では Contents の書き込みを使う。 [インストール用 REST API](https://docs.github.com/en/rest/apps/installations)
