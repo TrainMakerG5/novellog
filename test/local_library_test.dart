@@ -33,6 +33,36 @@ void main() {
     expect(library.entries(project), hasLength(1));
   });
 
+  test('貼り付け等で CRLF や CR が混入しても元の改行コードで保存でき再読込できる', () {
+    final crlfFile = library.createDraft(project, '第一話.txt');
+    crlfFile.writeAsBytesSync(utf8.encode('冒頭\r\n本文'));
+    final crlfDraft = library.read(crlfFile);
+    library.save(crlfFile, crlfDraft, '冒頭\r\n貼り付け\r末尾\n');
+    expect(crlfFile.readAsBytesSync(), utf8.encode('冒頭\r\n貼り付け\r\n末尾\r\n'));
+    expect(library.read(crlfFile).text, '冒頭\n貼り付け\n末尾\n');
+
+    final lfFile = library.createDraft(project, '第二話.md');
+    final lfDraft = library.read(lfFile);
+    library.save(lfFile, lfDraft, '朝\r\n昼\r夜');
+    expect(lfFile.readAsBytesSync(), utf8.encode('朝\n昼\n夜'));
+    expect(library.read(lfFile).text, '朝\n昼\n夜');
+  });
+
+  test('CR 単独改行と空ファイルを安全に読み書きできる', () {
+    final emptyFile = library.createDraft(project, '白紙.txt');
+    final emptyDraft = library.read(emptyFile);
+    expect(emptyDraft.text, isEmpty);
+    expect(emptyDraft.lineEnding, '\n');
+
+    final crFile = library.createDraft(project, '旧原稿.txt');
+    crFile.writeAsBytesSync(utf8.encode('第一節\r第二節'));
+    final crDraft = library.read(crFile);
+    expect(crDraft.lineEnding, '\r');
+    expect(crDraft.text, '第一節\n第二節');
+    library.save(crFile, crDraft, '第一節\n第二節\n第三節');
+    expect(crFile.readAsBytesSync(), utf8.encode('第一節\r第二節\r第三節'));
+  });
+
   test('不正な UTF-8 や混在改行を検出する', () {
     expect(() => Draft.decode([255]), throwsA(isA<LibraryException>()));
     expect(
@@ -65,6 +95,63 @@ void main() {
     );
   });
 
+  test('作成・名前変更の同名衝突と無効な名前を拒否する', () {
+    expect(
+      () => library.createProject('夜明けの記録'),
+      throwsA(isA<LibraryException>()),
+    );
+    library.createFolder(project, '設定');
+    expect(
+      () => library.createFolder(project, '設定'),
+      throwsA(isA<LibraryException>()),
+    );
+    final first = library.createDraft(project, '無題.txt');
+    expect(
+      () => library.createDraft(project, '無題.txt'),
+      throwsA(isA<LibraryException>()),
+    );
+    final second = library.createDraft(project, '下書き.md');
+    expect(
+      () => library.rename(second, '無題.txt'),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(
+      () => library.rename(first, '拡張子なし'),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(
+      () => library.createDraft(project, 'CON.txt'),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(
+      () => library.createFolder(project, '末尾ドット.'),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(
+      () => library.createFolder(project, 'あ' * 100),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(library.suggestDraftName(project), '無題2.txt');
+  });
+
+  test('プロジェクト自体の不正操作と不正な移動を拒否する', () {
+    final otherProject = library.createProject('霧の庭');
+    final folder = library.createFolder(project, '第一章');
+    final child = library.createFolder(folder, '第一節');
+    final file = library.createDraft(folder, '本文.txt');
+
+    expect(
+      () => library.rename(project, '別名'),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(() => library.trash(project), throwsA(isA<LibraryException>()));
+    expect(() => library.move(folder, child), throwsA(isA<LibraryException>()));
+    expect(
+      () => library.move(file, otherProject),
+      throwsA(isA<LibraryException>()),
+    );
+  });
+
   test('パス逸脱とシンボリックリンクを拒否する', () {
     final outside = File(p.join(root.path, '作品外.txt'))..writeAsStringSync('原稿');
     final link = Link(p.join(project.path, 'リンク.txt'))
@@ -94,5 +181,75 @@ void main() {
       project.path,
     ]);
     expect(restarted.theme, 'dark');
+  });
+
+  test('プロジェクトの名前変更とごみ箱退避・復元を正しく扱う', () {
+    final second = library.createProject('霧の庭');
+    library.markOpened(project);
+    library.markOpened(second);
+    final renamed = library.renameProject(second, '朝の庭');
+    expect(p.basename(renamed.path), '朝の庭');
+    expect(library.projects().map((item) => p.basename(item.path)), [
+      '朝の庭',
+      '夜明けの記録',
+    ]);
+
+    library.trashProject(renamed);
+    expect(library.projects().map((item) => p.basename(item.path)), ['夜明けの記録']);
+    final trashed = library.trashItems().single;
+    expect(trashed.isProject, isTrue);
+    expect(trashed.name, '朝の庭');
+
+    library.restoreTrashItem(trashed);
+    expect(library.trashItems(), isEmpty);
+    expect(
+      library.projects().map((item) => p.basename(item.path)),
+      contains('朝の庭'),
+    );
+  });
+
+  test('フォルダとファイルのごみ箱復元で同名衝突を拒否し、完全削除できる', () {
+    final folder = library.createFolder(project, '原稿');
+    final draft = library.createDraft(folder, '序章.md')
+      ..writeAsStringSync('静かな朝');
+    library.trash(draft);
+    library.trash(folder);
+
+    final items = library.trashItems();
+    expect(items, hasLength(2));
+
+    // 親フォルダが消えている状態でもファイルを復元すると親フォルダが再作成されます。
+    final draftTrash = items.firstWhere((item) => item.name == '序章.md');
+    library.restoreTrashItem(draftTrash);
+    final restored = File(p.join(project.path, '原稿', '序章.md'));
+    expect(restored.readAsStringSync(), '静かな朝');
+
+    // 同名の「原稿」フォルダが既に存在するため、フォルダの復元は上書きせず拒否されます。
+    final folderTrash = library.trashItems().single;
+    expect(
+      () => library.restoreTrashItem(folderTrash),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(restored.readAsStringSync(), '静かな朝');
+
+    // 完全削除と空にする処理を確認します。
+    library.deleteTrashItem(folderTrash);
+    expect(library.trashItems(), isEmpty);
+
+    library.trash(restored);
+    expect(library.trashItems(), hasLength(1));
+    library.emptyTrash();
+    expect(library.trashItems(), isEmpty);
+  });
+
+  test('破損した設定ファイルから安全に復旧し、残留一時フォルダを掃除できる', () {
+    File(p.join(root.path, 'preferences.json')).writeAsStringSync('{壊れたJSON');
+    expect(library.theme, isNull);
+    expect(library.projects(), hasLength(1));
+
+    final stale = Directory(p.join(project.path, '.novellog-save-stale'))
+      ..createSync();
+    library.cleanupStaleStaging(project);
+    expect(stale.existsSync(), isFalse);
   });
 }

@@ -1,10 +1,9 @@
-import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
+import 'editor_controller.dart';
 import 'local_library.dart';
 
+/// 原稿の執筆画面です。IME 変換中を保護しながら確定済みテキストを自動保存します。
 class DraftEditor extends StatefulWidget {
   const DraftEditor({
     super.key,
@@ -22,142 +21,243 @@ class DraftEditor extends StatefulWidget {
 }
 
 class _DraftEditorState extends State<DraftEditor> {
-  late final TextEditingController _controller;
+  late final DraftEditorController _editor;
+  late final TextEditingController _textController;
+  late final UndoHistoryController _undoController;
+  late final ScrollController _scrollController;
   late final AppLifecycleListener _lifecycle;
-  Timer? _timer;
-  late String _savedText;
-  late String _committedText;
-  bool _failed = false;
-  bool _composing = false;
+  bool _showingExitDialog = false;
 
   @override
   void initState() {
     super.initState();
-    _savedText = _committedText = widget.draft.text;
-    _controller = TextEditingController(text: _savedText)
-      ..addListener(_changed);
+    _editor = DraftEditorController(draft: widget.draft, save: widget.save);
+    _textController = TextEditingController(text: _editor.committedText)
+      ..addListener(_onTextChanged);
+    _undoController = UndoHistoryController();
+    _scrollController = ScrollController();
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
         if (state == AppLifecycleState.inactive ||
             state == AppLifecycleState.hidden ||
-            state == AppLifecycleState.paused) {
-          _flush();
+            state == AppLifecycleState.paused ||
+            state == AppLifecycleState.detached) {
+          _editor.flush();
         }
       },
     );
   }
 
-  void _changed() {
-    final value = _controller.value;
-    final composing =
-        value.isComposingRangeValid && !value.composing.isCollapsed;
-    if (_composing != composing) setState(() => _composing = composing);
-    if (composing || value.text == _committedText) return;
-    _committedText = value.text;
-    _timer?.cancel();
-    _timer = Timer(const Duration(milliseconds: 350), _flush);
-    setState(() {});
+  void _onTextChanged() {
+    _editor.handleEditingValue(_textController.value);
   }
 
-  bool _flush() {
-    _timer?.cancel();
-    if (_savedText == _committedText) {
-      if (_failed && mounted) setState(() => _failed = false);
-      return true;
-    }
-    try {
-      widget.save(widget.draft, _committedText);
-      _savedText = _committedText;
-      if (mounted) setState(() => _failed = false);
-      return true;
-    } on FileSystemException {
-      if (mounted) setState(() => _failed = true);
-    } on LibraryException {
-      if (mounted) setState(() => _failed = true);
-    }
-    return false;
-  }
-
-  void _back() {
-    if (_composing) {
+  Future<void> _back() async {
+    if (_editor.isComposing) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('入力を確定してから戻ってください。')));
       return;
     }
-    if (_flush()) Navigator.of(context).pop();
+    if (_editor.flush()) {
+      _popIfPossible();
+      return;
+    }
+    if (_showingExitDialog || !mounted) return;
+    setState(() => _showingExitDialog = true);
+    try {
+      final action = await showDialog<_ExitAction>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('変更を保存できませんでした'),
+          content: Text(
+            '${_editor.errorMessage ?? 'ファイルへの保存に失敗しました。'}\n'
+            '再試行するか、保存せずに戻るかを選択してください。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(_ExitAction.discard),
+              child: const Text('保存せずに戻る'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(_ExitAction.keepEditing),
+              child: const Text('編集を続ける'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(_ExitAction.retry),
+              child: const Text('再試行'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      switch (action) {
+        case _ExitAction.retry:
+          if (_editor.flush()) {
+            _popIfPossible();
+          }
+        case _ExitAction.discard:
+          _popIfPossible();
+        case _ExitAction.keepEditing || null:
+          break;
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _showingExitDialog = false);
+      }
+    }
+  }
+
+  void _popIfPossible() {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+    }
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
     _lifecycle.dispose();
-    _controller.dispose();
+    _textController.removeListener(_onTextChanged);
+    _textController.dispose();
+    _undoController.dispose();
+    _scrollController.dispose();
+    _editor.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final pending = _savedText != _committedText;
-    final lines = '\n'.allMatches(_committedText).length + 1;
-    final characters = _committedText.characters.length - lines + 1;
-    final status = _failed
-        ? '保存に失敗しました'
-        : _composing || pending
-        ? '編集中'
-        : '端末に保存済み';
-
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _back();
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          leading: BackButton(onPressed: _back),
-          title: Text(widget.fileName),
-        ),
-        body: SafeArea(
-          top: false,
-          child: Column(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _controller,
-                  maxLines: null,
-                  expands: true,
-                  textAlignVertical: TextAlignVertical.top,
-                  keyboardType: TextInputType.multiline,
-                  style: const TextStyle(fontSize: 17, height: 1.65),
-                  decoration: const InputDecoration(
-                    border: InputBorder.none,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 12,
+    final colorScheme = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: _editor,
+      builder: (context, _) {
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _back();
+          },
+          child: Scaffold(
+            appBar: AppBar(
+              leading: BackButton(onPressed: _back),
+              title: Text(widget.fileName),
+              actions: [
+                ValueListenableBuilder<UndoHistoryValue>(
+                  valueListenable: _undoController,
+                  builder: (context, value, _) {
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '元に戻す',
+                          onPressed: value.canUndo
+                              ? _undoController.undo
+                              : null,
+                          icon: const Icon(Icons.undo),
+                        ),
+                        IconButton(
+                          tooltip: 'やり直す',
+                          onPressed: value.canRedo
+                              ? _undoController.redo
+                              : null,
+                          icon: const Icon(Icons.redo),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ),
+            body: SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  if (_editor.hasSaveError && _editor.errorMessage != null)
+                    Material(
+                      color: colorScheme.errorContainer,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.error_outline,
+                              size: 18,
+                              color: colorScheme.onErrorContainer,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _editor.errorMessage!,
+                                style: TextStyle(
+                                  color: colorScheme.onErrorContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    hintText: '本文を書く',
+                  Expanded(
+                    child: Scrollbar(
+                      controller: _scrollController,
+                      child: TextField(
+                        controller: _textController,
+                        undoController: _undoController,
+                        scrollController: _scrollController,
+                        maxLines: null,
+                        expands: true,
+                        textAlignVertical: TextAlignVertical.top,
+                        keyboardType: TextInputType.multiline,
+                        style: const TextStyle(fontSize: 17, height: 1.65),
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          contentPadding: EdgeInsets.fromLTRB(20, 12, 20, 48),
+                          hintText: '本文を書く',
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${_editor.characterCount} 文字 · ${_editor.lineCount} 行',
+                          ),
+                        ),
+                        if (_editor.hasSaveError && !_showingExitDialog)
+                          TextButton(
+                            onPressed: _editor.flush,
+                            child: const Text('再試行'),
+                          ),
+                        Flexible(
+                          child: Text(
+                            _editor.statusLabel,
+                            textAlign: TextAlign.end,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(child: Text('$characters 文字 · $lines 行')),
-                    if (_failed)
-                      TextButton(onPressed: _flush, child: const Text('再試行')),
-                    Flexible(child: Text(status, textAlign: TextAlign.end)),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
+
+enum _ExitAction { retry, keepEditing, discard }

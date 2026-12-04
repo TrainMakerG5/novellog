@@ -2,15 +2,17 @@
 
 Every word has a history.
 
-Novellog（ノベルログ）は、Git で管理する小説をスマートフォンでも書けるようにする日本語の執筆アプリです。Phase 1 は Android の端末内で使えるローカル執筆環境です。
+Novellog（ノベルログ）は、Git で管理する小説をスマートフォンでも執筆できるようにする日本語の小説執筆アプリです。Phase 1 は Android 端末内で完結するローカル執筆環境を提供しています。
 
 ## 使い方
 
-プロジェクトを作成し、フォルダと TXT・Markdown ファイルを追加します。本文は入力を止めると端末内に保存されます。執筆画面には保存状況と文字数・行数が表示されます。プロジェクト一覧のテーマメニューから表示を切り替えられます。
+プロジェクトを作成し、フォルダや原稿ファイル（`.txt`・`.md`・`.markdown`）を追加します。本文は入力を止めると端末内へ自動保存され、執筆画面では保存状況・文字数・行数の確認や、元に戻す・やり直す操作を行えます。
+
+プロジェクト・フォルダ・ファイルの削除は確認後にアプリ内のごみ箱へ移動され、プロジェクト一覧のごみ箱画面から元の場所への復元や完全削除ができます。また、プロジェクト一覧のテーマメニューから表示テーマ（端末に合わせる・ライト・ダーク）を切り替えられます。
 
 ## 開発と APK
 
-Flutter 3.35.7、JDK 17、Android SDK と SDK のライセンス承認が必要です。
+Flutter 3.35.7、JDK 17、Android SDK（および SDK ライセンス承認）が必要です。
 
 ```sh
 flutter pub get
@@ -20,6 +22,6 @@ flutter test
 flutter build apk --debug
 ```
 
-GitHub Actions の「Android Debug APK」は PR、`master` への Push、手動実行で動作します。実行結果の Artifacts から ZIP を取得して展開し、`Novellog-debug-<短いコミットID>.apk` を Android 端末で開きます。Debug APK のインストールには、使用したファイル管理アプリに対する端末側の許可が必要な場合があります。
+GitHub Actions の「Android Debug APK」ワークフローは PR、`master` への Push、手動実行で動作します。実行結果の Artifacts から ZIP をダウンロードして展開し、中の `Novellog-debug-<短いコミットID>.apk` を Android 端末で開いてインストールします。Debug APK のインストールには、使用するファイル管理アプリに対する端末側の許可が必要な場合があります。
 
 [仕様](docs/specification.md) · [設計](docs/architecture.md) · [進捗](docs/roadmap.md) · [同期設計](docs/git-sync.md) · [テスト](docs/testing.md)
