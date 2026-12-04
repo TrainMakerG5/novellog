@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novellog/editor.dart';
 import 'package:novellog/local_library.dart';
@@ -33,6 +34,60 @@ void main() {
     await tester.tap(find.text('序章.md'));
     await tester.pumpAndSettle();
     expect(find.text('庭に霧が降りた。'), findsOneWidget);
+  });
+
+  testWidgets('クローンした作品で変更を確認し、日時のメッセージでコミットする', (tester) async {
+    final root = Directory.systemTemp.createTempSync('novellog-widget-git-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final library = LocalLibrary(root);
+    final project = library.createProject('夜明けの記録');
+    Directory(p.join(project.path, '.git')).createSync();
+
+    const channel = MethodChannel('novellog/git');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var committed = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.arguments['path'], project.path);
+      switch (call.method) {
+        case 'review':
+          return {
+            'branch': 'refs/heads/master',
+            'head': 'base',
+            'tree': 'reviewed-tree',
+            'changes': [
+              if (!committed) {'kind': 'modified', 'path': '原稿/序章.md'},
+            ],
+          };
+        case 'commit':
+          expect(call.arguments['head'], 'base');
+          expect(call.arguments['tree'], 'reviewed-tree');
+          expect(
+            call.arguments['message'],
+            matches(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'),
+          );
+          expect(call.arguments['email'], 'novellog@localhost');
+          committed = true;
+          return null;
+        default:
+          fail('想定外の Git 操作です。');
+      }
+    });
+
+    await tester.pumpWidget(NovellogApp(library: library));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('夜明けの記録'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('変更とコミット'));
+    await tester.pumpAndSettle();
+    expect(find.text('原稿/序章.md'), findsOneWidget);
+    await tester.tap(find.text('端末にコミット'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'コミット'));
+    await tester.pumpAndSettle();
+    expect(committed, isTrue);
+    expect(find.text('コミットする変更はありません。'), findsOneWidget);
+    expect(find.text('端末にコミットしました。'), findsOneWidget);
   });
 
   testWidgets('フォルダ作成・名前変更・移動・ごみ箱への削除と復元を行える', (tester) async {

@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import '../editor.dart';
 import '../local_library.dart';
 import 'dialogs.dart';
+import 'git_history_page.dart';
 
 enum _FileAction { rename, move, trash }
 
@@ -181,6 +182,16 @@ class _FileListState extends State<FileList> {
       appBar: AppBar(
         title: Text(p.basename(widget.directory.path)),
         actions: [
+          if (widget.library.hasGitDirectory(widget.project))
+            IconButton(
+              tooltip: '変更とコミット',
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => GitHistoryPage(project: widget.project),
+                ),
+              ),
+              icon: const Icon(Icons.history),
+            ),
           IconButton(
             tooltip: 'フォルダを作成',
             onPressed: () => _create(folder: true),

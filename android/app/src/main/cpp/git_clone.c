@@ -1,4 +1,5 @@
 #include "git_clone.h"
+#include "git_runtime.h"
 
 #include <git2.h>
 #include <string.h>
@@ -40,7 +41,7 @@ enum novellog_clone_result novellog_clone(
     const char *url, const char *branch, const char *path,
     const char *token, const char *certificates)
 {
-    if (git_libgit2_init() < 0) {
+    if (novellog_git_init() < 0) {
         return NOVELLOG_CLONE_FAILED;
     }
 
@@ -58,10 +59,6 @@ enum novellog_clone_result novellog_clone(
 
     git_libgit2_opts(GIT_OPT_SET_SERVER_CONNECT_TIMEOUT, 15000);
     git_libgit2_opts(GIT_OPT_SET_SERVER_TIMEOUT, 30000);
-    git_libgit2_opts(GIT_OPT_SET_SEARCH_PATH, GIT_CONFIG_LEVEL_SYSTEM, "");
-    git_libgit2_opts(GIT_OPT_SET_SEARCH_PATH, GIT_CONFIG_LEVEL_GLOBAL, "");
-    git_libgit2_opts(GIT_OPT_SET_SEARCH_PATH, GIT_CONFIG_LEVEL_XDG, "");
-    git_libgit2_opts(GIT_OPT_SET_SEARCH_PATH, GIT_CONFIG_LEVEL_PROGRAMDATA, "");
 
     if (git_libgit2_opts(GIT_OPT_SET_SSL_CERT_LOCATIONS, certificates, NULL) < 0) {
         result = NOVELLOG_CERTIFICATE_FAILED;

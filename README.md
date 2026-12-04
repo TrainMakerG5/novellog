@@ -12,7 +12,7 @@ Novellog（ノベルログ）は、Git で管理する小説をスマートフ�
 
 ## GitHub 連携の試用
 
-プロジェクト一覧の「GitHub 連携」でアカウントを連携し、GitHub App に許可されたリポジトリを表示します。一覧でリポジトリを選び、ブランチとプロジェクト名を指定すると、クローンした原稿を端末で開けます。以降はオフラインでも編集できます。GitHub との同期は開発中です。
+プロジェクト一覧の「GitHub 連携」でアカウントを連携し、GitHub App に許可されたリポジトリを表示します。一覧でリポジトリを選び、ブランチとプロジェクト名を指定すると、クローンした原稿を端末で開けます。以降はオフラインでも編集できます。作品を開いて「変更とコミット」を選ぶと、保存済みの変更を確認して端末内でコミットできます。GitHub との同期は開発中です。
 
 試用にはデバイスフローを有効にした GitHub App が必要です。登録したアプリに Contents の読み取り権限を付け、試験対象のリポジトリにインストールします。設定画面にある公開のクライアント ID を指定してビルドします。GitHub Actions でビルドする場合はリポジトリ変数 `NOVELLOG_GITHUB_CLIENT_ID` に設定します。 [GitHub App の登録方法](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
 

@@ -38,12 +38,25 @@ FetchContent_Declare(libgit2
 )
 FetchContent_MakeAvailable(libgit2)
 
-add_library(novellog_clone STATIC git_clone.c)
-target_compile_definitions(novellog_clone PRIVATE GIT_EXPERIMENTAL_SHA256=1)
-target_include_directories(novellog_clone PRIVATE
+add_library(novellog_core STATIC git_clone.c git_history.c git_runtime.c)
+target_compile_definitions(novellog_core PUBLIC GIT_EXPERIMENTAL_SHA256=1)
+target_include_directories(novellog_core PUBLIC
     "${libgit2_SOURCE_DIR}/include" "${libgit2_BINARY_DIR}/include")
-target_link_libraries(novellog_clone PRIVATE libgit2package)
+target_link_libraries(novellog_core PRIVATE libgit2package)
 if(ANDROID)
     add_library(novellog_git SHARED git_bridge.c)
-    target_link_libraries(novellog_git PRIVATE novellog_clone)
+    target_link_libraries(novellog_git PRIVATE novellog_core)
+endif()
+
+option(NOVELLOG_NATIVE_TESTS "Build the Linux Git integration tests" OFF)
+if(NOVELLOG_NATIVE_TESTS AND NOT ANDROID)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    enable_testing()
+    add_executable(git_history_fixture "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../test/native/git_history_fixture.c")
+    target_include_directories(git_history_fixture PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(git_history_fixture PRIVATE novellog_core)
+    add_test(NAME novellog_git_history
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../test/native/git_history_test.py"
+            $<TARGET_FILE:git_history_fixture>)
 endif()

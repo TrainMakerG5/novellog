@@ -10,11 +10,18 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         val cloner = AndroidGitCloner(cacheDir)
+        val history = AndroidGitHistory()
         MethodChannel(
             messenger,
             "novellog/git",
             StandardMethodCodec.INSTANCE,
             messenger.makeBackgroundTaskQueue()
-        ).setMethodCallHandler(cloner::handle)
+        ).setMethodCallHandler { call, response ->
+            when (call.method) {
+                "clone" -> cloner.handle(call, response)
+                "review", "commit" -> history.handle(call, response)
+                else -> response.notImplemented()
+            }
+        }
     }
 }

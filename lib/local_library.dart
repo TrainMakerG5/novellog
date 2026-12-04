@@ -197,6 +197,22 @@ class LocalLibrary {
       });
   }
 
+  /// 作品直下の Git 管理領域を確認します。
+  bool hasGitDirectory(Directory project) {
+    try {
+      _checkProject(project);
+      return FileSystemEntity.typeSync(
+            p.join(project.path, '.git'),
+            followLinks: false,
+          ) ==
+          FileSystemEntityType.directory;
+    } on LibraryException {
+      return false;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   /// 指定したプロジェクトを最近開いた先頭へ記録します。
   void markOpened(Directory project) {
     _checkProject(project);
