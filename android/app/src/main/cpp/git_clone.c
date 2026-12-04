@@ -1,29 +1,9 @@
 #include "git_clone.h"
 #include "git_runtime.h"
+#include "git_transport.h"
 
 #include <git2.h>
 #include <string.h>
-
-typedef struct {
-    const char *url;
-    const char *token;
-    int sent;
-} github_credentials;
-
-static int supply_credentials(
-    git_credential **out, const char *url, const char *username,
-    unsigned int allowed_types, void *payload)
-{
-    (void)username;
-    github_credentials *credentials = payload;
-    if (credentials->sent || strcmp(url, credentials->url) != 0 ||
-        !(allowed_types & GIT_CREDENTIAL_USERPASS_PLAINTEXT)) {
-        return GIT_EAUTH;
-    }
-
-    credentials->sent = 1;
-    return git_credential_userpass_plaintext_new(out, "x-access-token", credentials->token);
-}
 
 static int init_without_templates(
     git_repository **out, const char *path, int bare, void *payload)
@@ -48,19 +28,15 @@ enum novellog_clone_result novellog_clone(
     enum novellog_clone_result result = NOVELLOG_CLONE_FAILED;
     git_repository *repository = NULL;
     git_reference *head = NULL;
-    github_credentials credentials = {url, token, 0};
+    novellog_github_credentials credentials = {url, token, 0, NULL};
     git_clone_options options = GIT_CLONE_OPTIONS_INIT;
     options.checkout_branch = branch;
     options.local = GIT_CLONE_NO_LOCAL;
     options.repository_cb = init_without_templates;
-    options.fetch_opts.follow_redirects = GIT_REMOTE_REDIRECT_NONE;
-    options.fetch_opts.callbacks.credentials = supply_credentials;
-    options.fetch_opts.callbacks.payload = &credentials;
+    novellog_transport_init_fetch_options(&options.fetch_opts, &credentials);
 
-    git_libgit2_opts(GIT_OPT_SET_SERVER_CONNECT_TIMEOUT, 15000);
-    git_libgit2_opts(GIT_OPT_SET_SERVER_TIMEOUT, 30000);
-
-    if (git_libgit2_opts(GIT_OPT_SET_SSL_CERT_LOCATIONS, certificates, NULL) < 0) {
+    if (certificates == NULL || certificates[0] == '\0' ||
+        novellog_transport_configure(certificates) < 0) {
         result = NOVELLOG_CERTIFICATE_FAILED;
         goto done;
     }

@@ -10,6 +10,7 @@ import '../github/github_connection.dart';
 import '../local_library.dart';
 import 'dialogs.dart';
 
+/// GitHub との連携状態の確認やリポジトリのクローンを行う画面です。
 class GitHubPage extends StatefulWidget {
   const GitHubPage({super.key, required this.library});
 

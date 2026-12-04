@@ -2,13 +2,18 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+/// Git クローン処理で発生する例外を表します。
 class GitCloneException implements Exception {
+  /// 指定されたメッセージで例外を生成します。
   const GitCloneException(this.message);
 
+  /// ユーザーへ表示するエラーメッセージです。
   final String message;
 }
 
+/// リモートリポジトリをローカルへクローンするためのインターフェースです。
 abstract interface class GitCloner {
+  /// 指定されたリポジトリとブランチを保存先ディレクトリへクローンします。
   Future<void> clone({
     required Uri url,
     required String branch,
@@ -17,7 +22,9 @@ abstract interface class GitCloner {
   });
 }
 
+/// Android のネイティブチャネル経由で Git クローンを実行する実装です。
 class AndroidGitCloner implements GitCloner {
+  /// [AndroidGitCloner] を生成します。
   const AndroidGitCloner();
 
   static const _channel = MethodChannel('novellog/git');

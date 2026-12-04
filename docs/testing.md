@@ -46,3 +46,20 @@ ctest --test-dir build/git-native --output-on-failure
 ```
 
 Android 実機では試験用リポジトリをクローンしてから機内モードにし、架空の原稿を追加・編集・削除する。「変更とコミット」で内容を確認してコミットし、一覧が空になることと、再起動後も原稿を読めることを確認する。実機上でのこの手順は未検証。
+
+
+## Git 同期の確認手順
+
+ユニットテスト（`test/git_sync_test.dart`）および Widget テスト（`test/widget_test.dart`）では、`GitSyncCoordinator` と模擬トランスポート／模擬チャネルを用いて以下を検証する。
+
+- 同一プロジェクトに対する同期処理の直列化
+- Fetch 結果に基づく同期済み判定、非強制 Push、Push 競合時の 1 回限りの再 Fetch と再判定
+- fast-forward 実行後のレビュー状態再読み込みおよびファイル一覧への反映
+- 双方に未同期コミットがある場合の安全停止と、先行・遅延件数および案内表示
+- 未コミット変更がある状態での「GitHub と同期」実行時のコミットダイアログ経由・キャンセル時の中止
+- コミット著者情報の端末内永続化と再表示時の引き継ぎ
+- 認証失効（`sync_auth_failed`）やオフライン（`sync_offline`）などのエラー状態表示
+
+ネイティブテスト（`test/native/git_sync_fixture.c`、`test/native/git_sync_test.py`）では SHA-1 と SHA-256 のローカルベアリポジトリを用い、単一ブランチ Fetch・非強制 Push・非 fast-forward 拒否・`GIT_CHECKOUT_SAFE` による fast-forward・一時ディレクトリ除外を検証する設計としている。
+
+Android 実機では架空の原稿用リポジトリを用いて、Push、他端末／PC 側の更新を取り込む fast-forward、双方のコミットが分岐した際の競合停止、および機内モードでのオフライン表示を確認する。実機上での GitHub 同期手順は未検証。

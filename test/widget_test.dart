@@ -3,10 +3,16 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:novellog/editor.dart';
+import 'package:novellog/github/git_sync.dart';
+import 'package:novellog/github/github_connection.dart';
 import 'package:novellog/local_library.dart';
 import 'package:novellog/main.dart';
+import 'package:novellog/ui/git_history_page.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -374,4 +380,354 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('開く'), findsOneWidget);
   });
+
+  testWidgets('コミット著者情報を永続化し、再表示時に引き継ぐ', (tester) async {
+    final root = Directory.systemTemp.createTempSync('novellog-widget-author-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final library = LocalLibrary(root);
+    final project = library.createProject('夜明けの記録');
+    Directory(p.join(project.path, '.git')).createSync();
+
+    const channel = MethodChannel('novellog/git');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final recordedAuthors = <({String name, String email})>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'review':
+          return {
+            'branch': 'refs/heads/master',
+            'head': 'base',
+            'tree': 'reviewed-tree',
+            'changes': [
+              {'kind': 'modified', 'path': '本文.txt'},
+            ],
+          };
+        case 'commit':
+          recordedAuthors.add((
+            name: call.arguments['author'] as String,
+            email: call.arguments['email'] as String,
+          ));
+          return null;
+        default:
+          fail('想定外の Git 操作です: ${call.method}');
+      }
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GitHistoryPage(library: library, project: project),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('端末にコミット'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Novellog'),
+      '綾乃',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'novellog@localhost'),
+      'ayano@example.com',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'コミット'));
+    await tester.pumpAndSettle();
+
+    expect(recordedAuthors, [(name: '綾乃', email: 'ayano@example.com')]);
+    expect(library.gitAuthor, (name: '綾乃', email: 'ayano@example.com'));
+
+    // 画面を開き直すと、保存した著者情報が初期値として表示されます。
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GitHistoryPage(
+          key: UniqueKey(),
+          library: library,
+          project: project,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('端末にコミット'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextFormField, '綾乃'), findsOneWidget);
+    expect(
+      find.widgetWithText(TextFormField, 'ayano@example.com'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('GitHub と同期で未コミット変更のコミット後に Push する', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final root = Directory.systemTemp.createTempSync('novellog-widget-push-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final library = LocalLibrary(root);
+    final project = library.createProject('夜明けの記録');
+    Directory(p.join(project.path, '.git')).createSync();
+
+    const channel = MethodChannel('novellog/git');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var committed = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'review':
+          return {
+            'branch': 'refs/heads/master',
+            'head': committed ? 'local-1' : 'base',
+            'tree': 'reviewed-tree',
+            'changes': [
+              if (!committed) {'kind': 'added', 'path': '序章.md'},
+            ],
+          };
+        case 'commit':
+          committed = true;
+          return null;
+        default:
+          fail('想定外の Git 操作です: ${call.method}');
+      }
+    });
+
+    final transport = _FakeSyncTransport(
+      onFetch: (_) async => const GitFetchResult(
+        branch: 'master',
+        head: 'local-1',
+        remoteHead: 'base',
+        ahead: 1,
+        behind: 0,
+      ),
+    );
+    final coordinator = await _buildSignedInCoordinator(transport);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GitHistoryPage(
+          library: library,
+          project: project,
+          syncCoordinator: coordinator,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('同期状態: 未同期'), findsOneWidget);
+
+    await tester.tap(find.text('GitHub と同期'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('端末にコミット'),
+      ),
+      findsOneWidget,
+    );
+
+    // キャンセルすると同期は実行されません。
+    await tester.tap(find.text('キャンセル'));
+    await tester.pumpAndSettle();
+    expect(transport.pushCount, 0);
+
+    // コミットを確定するとそのまま Push まで完了します。
+    await tester.tap(find.text('GitHub と同期'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'コミット'));
+    await tester.pumpAndSettle();
+
+    expect(committed, isTrue);
+    expect(transport.pushCount, 1);
+    expect(find.text('同期状態: 同期済み'), findsOneWidget);
+    expect(find.text('ローカルの変更をリモートへ送信しました。'), findsOneWidget);
+  });
+
+  testWidgets('fast-forward 完了後に新しい原稿が取り込まれる', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final root = Directory.systemTemp.createTempSync('novellog-widget-ff-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final library = LocalLibrary(root);
+    final project = library.createProject('夜明けの記録');
+    Directory(p.join(project.path, '.git')).createSync();
+
+    const channel = MethodChannel('novellog/git');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'review');
+      return {
+        'branch': 'refs/heads/master',
+        'head': 'base',
+        'tree': 'reviewed-tree',
+        'changes': const <Map<String, String>>[],
+      };
+    });
+
+    final transport = _FakeSyncTransport(
+      onFetch: (_) async => const GitFetchResult(
+        branch: 'master',
+        head: 'base',
+        remoteHead: 'remote-1',
+        ahead: 0,
+        behind: 1,
+      ),
+      onFastForward: (projectDir) async {
+        File(p.join(projectDir.path, '新章.md')).writeAsStringSync('新しい朝');
+      },
+    );
+    final coordinator = await _buildSignedInCoordinator(transport);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GitHistoryPage(
+          library: library,
+          project: project,
+          syncCoordinator: coordinator,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('GitHub と同期'));
+    await tester.pumpAndSettle();
+
+    expect(transport.fastForwardCount, 1);
+    expect(find.text('同期状態: 同期済み'), findsOneWidget);
+    expect(find.text('リモートの変更を取り込みました。'), findsOneWidget);
+    expect(File(p.join(project.path, '新章.md')).existsSync(), isTrue);
+  });
+
+  testWidgets('競合時は安全に停止し、先行・遅延件数と案内を表示する', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final root = Directory.systemTemp.createTempSync(
+      'novellog-widget-conflict-',
+    );
+    addTearDown(() => root.deleteSync(recursive: true));
+    final library = LocalLibrary(root);
+    final project = library.createProject('夜明けの記録');
+    Directory(p.join(project.path, '.git')).createSync();
+
+    const channel = MethodChannel('novellog/git');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'review');
+      return {
+        'branch': 'refs/heads/master',
+        'head': 'local-2',
+        'tree': 'reviewed-tree',
+        'changes': const <Map<String, String>>[],
+      };
+    });
+
+    final transport = _FakeSyncTransport(
+      onFetch: (_) async => const GitFetchResult(
+        branch: 'master',
+        head: 'local-2',
+        remoteHead: 'remote-1',
+        ahead: 2,
+        behind: 1,
+      ),
+    );
+    final coordinator = await _buildSignedInCoordinator(transport);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GitHistoryPage(
+          library: library,
+          project: project,
+          syncCoordinator: coordinator,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('GitHub と同期'));
+    await tester.pumpAndSettle();
+
+    expect(transport.pushCount, 0);
+    expect(transport.fastForwardCount, 0);
+    expect(find.text('同期状態: 競合'), findsOneWidget);
+    expect(find.text('先行 2 件 / 遅延 1 件'), findsOneWidget);
+    expect(
+      find.textContaining('PC や GitHub 上で変更を統合してから再同期してください。'),
+      findsOneWidget,
+    );
+  });
+}
+
+Future<GitSyncCoordinator> _buildSignedInCoordinator(
+  GitSyncTransport transport,
+) async {
+  var now = DateTime.utc(2026, 12, 4, 12, 0);
+  final connection = GitHubConnection(
+    clientId: 'test-client',
+    client: MockClient((request) async {
+      switch (request.url.path) {
+        case '/login/device/code':
+          return http.Response(
+            jsonEncode({
+              'device_code': 'dev-1',
+              'user_code': 'USER-1',
+              'interval': 5,
+              'expires_in': 60,
+            }),
+            200,
+          );
+        case '/login/oauth/access_token':
+          return http.Response(
+            jsonEncode({
+              'access_token': 'token-1',
+              'refresh_token': 'refresh-1',
+              'expires_in': 3600,
+            }),
+            200,
+          );
+        case '/user':
+          return http.Response(jsonEncode({'login': 'author-test'}), 200);
+        default:
+          return http.Response('Not Found', 404);
+      }
+    }),
+    now: () => now,
+    delay: (interval) async {
+      now = now.add(interval);
+    },
+  );
+  final code = await connection.startSignIn();
+  await connection.finishSignIn(code, cancelled: () => false);
+  return GitSyncCoordinator(connection: connection, transport: transport);
+}
+
+class _FakeSyncTransport implements GitSyncTransport {
+  _FakeSyncTransport({required this.onFetch, this.onFastForward});
+
+  final Future<GitFetchResult> Function(Directory project) onFetch;
+  final Future<void> Function(Directory project)? onFastForward;
+  int pushCount = 0;
+  int fastForwardCount = 0;
+
+  @override
+  Future<GitFetchResult> fetch({
+    required Directory project,
+    required String branch,
+    required String token,
+  }) => onFetch(project);
+
+  @override
+  Future<void> push({
+    required Directory project,
+    required String branch,
+    required String head,
+    required String token,
+  }) async {
+    pushCount++;
+  }
+
+  @override
+  Future<void> fastForward({
+    required Directory project,
+    required String branch,
+    required String head,
+    required String target,
+  }) async {
+    fastForwardCount++;
+    await onFastForward?.call(project);
+  }
 }

@@ -190,11 +190,17 @@ class _FileListState extends State<FileList> {
           if (_hasGit)
             IconButton(
               tooltip: '変更とコミット',
-              onPressed: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => GitHistoryPage(project: widget.project),
-                ),
-              ),
+              onPressed: () async {
+                await Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => GitHistoryPage(
+                      library: widget.library,
+                      project: widget.project,
+                    ),
+                  ),
+                );
+                if (mounted) _reload();
+              },
               icon: const Icon(Icons.history),
             ),
           IconButton(

@@ -173,6 +173,40 @@ class LocalLibrary {
     _writePreferences({..._readPreferences(), 'theme': name});
   }
 
+  /// 保存されている Git コミット作成者情報を取得します。
+  ({String name, String email})? get gitAuthor {
+    final settings = _readPreferences();
+    final rawName = settings['gitAuthorName'];
+    final rawEmail = settings['gitAuthorEmail'];
+    if (rawName is! String || rawEmail is! String) return null;
+    final name = rawName.trim();
+    final email = rawEmail.trim();
+    if (name.isEmpty ||
+        email.isEmpty ||
+        name.contains(RegExp(r'[\r\n]')) ||
+        email.contains(RegExp(r'[\r\n]'))) {
+      return null;
+    }
+    return (name: name, email: email);
+  }
+
+  /// Git コミット作成者情報を永続化します。
+  void setGitAuthor({required String name, required String email}) {
+    final trimmedName = name.trim();
+    final trimmedEmail = email.trim();
+    if (trimmedName.isEmpty ||
+        trimmedEmail.isEmpty ||
+        trimmedName.contains(RegExp(r'[\r\n]')) ||
+        trimmedEmail.contains(RegExp(r'[\r\n]'))) {
+      throw const LibraryException('作成者名とメールアドレスを正しく入力してください。');
+    }
+    _writePreferences({
+      ..._readPreferences(),
+      'gitAuthorName': trimmedName,
+      'gitAuthorEmail': trimmedEmail,
+    });
+  }
+
   /// 最近開いた順でプロジェクト一覧を返します。
   List<Directory> projects() {
     _projects.createSync(recursive: true);
@@ -486,26 +520,41 @@ class LocalLibrary {
     }
     _projects.createSync(recursive: true);
     var parentPath = p.normalize(_projects.absolute.path);
-    for (var i = 0; i < item.originalSegments.length - 1; i++) {
-      final segment = item.originalSegments[i];
-      parentPath = p.join(parentPath, segment);
-      final kind = FileSystemEntity.typeSync(parentPath, followLinks: false);
-      if (kind == FileSystemEntityType.notFound) {
-        Directory(parentPath).createSync();
-      } else if (kind != FileSystemEntityType.directory) {
-        throw const LibraryException('復元先のフォルダを作成できませんでした。');
+    final createdDirs = <Directory>[];
+    try {
+      for (var i = 0; i < item.originalSegments.length - 1; i++) {
+        final segment = item.originalSegments[i];
+        parentPath = p.join(parentPath, segment);
+        final kind = FileSystemEntity.typeSync(parentPath, followLinks: false);
+        if (kind == FileSystemEntityType.notFound) {
+          final created = Directory(parentPath)..createSync();
+          createdDirs.add(created);
+        } else if (kind != FileSystemEntityType.directory) {
+          throw const LibraryException('復元先のフォルダを作成できませんでした。');
+        }
       }
-    }
 
-    final destinationParent = Directory(parentPath);
-    final destinationPath = _available(
-      destinationParent,
-      item.originalSegments.last,
-    );
-    final FileSystemEntity stored = item.isDirectory
-        ? Directory(storedPath)
-        : File(storedPath);
-    stored.renameSync(destinationPath);
+      final destinationParent = Directory(parentPath);
+      final destinationPath = _available(
+        destinationParent,
+        item.originalSegments.last,
+      );
+      final FileSystemEntity stored = item.isDirectory
+          ? Directory(storedPath)
+          : File(storedPath);
+      stored.renameSync(destinationPath);
+    } catch (_) {
+      for (final dir in createdDirs.reversed) {
+        try {
+          if (dir.existsSync() && dir.listSync(followLinks: false).isEmpty) {
+            dir.deleteSync();
+          }
+        } on FileSystemException {
+          // 復元失敗時の後片付け失敗では元の例外を優先します。
+        }
+      }
+      rethrow;
+    }
     _removeTrashMetadata(item.id);
     _deleteIfExists(bucket);
   }

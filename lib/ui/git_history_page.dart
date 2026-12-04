@@ -1,13 +1,31 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import '../github/git_history.dart';
+import '../github/git_sync.dart';
+import '../github/github_connection.dart';
+import '../local_library.dart';
 
+/// 作品のローカル変更の確認・コミットおよび GitHub との同期を行う画面です。
 class GitHistoryPage extends StatefulWidget {
-  const GitHistoryPage({super.key, required this.project});
+  /// ライブラリ、対象プロジェクト、任意の同期コーディネーターを指定して生成します。
+  const GitHistoryPage({
+    super.key,
+    required this.library,
+    required this.project,
+    this.syncCoordinator,
+  });
 
+  /// 設定や著者情報を保持するローカルライブラリです。
+  final LocalLibrary library;
+
+  /// 対象となる作品のプロジェクトディレクトリです。
   final Directory project;
+
+  /// テストや外部注入用の同期コーディネーターです。
+  final GitSyncCoordinator? syncCoordinator;
 
   @override
   State<GitHistoryPage> createState() => _GitHistoryPageState();
@@ -15,15 +33,38 @@ class GitHistoryPage extends StatefulWidget {
 
 class _GitHistoryPageState extends State<GitHistoryPage> {
   final _history = const GitHistory();
-  GitAuthor _author = GitAuthor.local;
+  final _client = http.Client();
+  late final GitHubConnection _connection = GitHubConnection(
+    clientId: const String.fromEnvironment('NOVELLOG_GITHUB_CLIENT_ID').trim(),
+    client: _client,
+  );
+  late final GitSyncCoordinator _coordinator =
+      widget.syncCoordinator ?? GitSyncCoordinator(connection: _connection);
+
+  late GitAuthor _author;
   GitReview? _review;
+  GitSyncSummary? _syncSummary;
   String? _error;
   bool _busy = false;
+  bool _syncing = false;
+
+  bool get _canSync =>
+      widget.syncCoordinator != null || _connection.isConfigured;
 
   @override
   void initState() {
     super.initState();
+    final saved = widget.library.gitAuthor;
+    _author = saved == null
+        ? GitAuthor.local
+        : GitAuthor(saved.name, saved.email);
     _reload();
+  }
+
+  @override
+  void dispose() {
+    _client.close();
+    super.dispose();
   }
 
   Future<void> _reload({String? notice}) async {
@@ -42,12 +83,12 @@ class _GitHistoryPageState extends State<GitHistoryPage> {
     }
   }
 
-  Future<void> _commit(GitReview review) async {
+  Future<bool> _commit(GitReview review) async {
     final input = await showDialog<({GitAuthor author, String message})>(
       context: context,
       builder: (_) => _CommitDialog(author: _author),
     );
-    if (!mounted || input == null) return;
+    if (!mounted || input == null) return false;
     setState(() {
       _busy = true;
       _error = null;
@@ -59,21 +100,58 @@ class _GitHistoryPageState extends State<GitHistoryPage> {
         input.author,
         input.message,
       );
-      if (!mounted) return;
+      if (!mounted) return false;
       _author = input.author;
+      widget.library.setGitAuthor(
+        name: input.author.name,
+        email: input.author.email,
+      );
+      _syncSummary = null;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('端末にコミットしました。')));
       await _reload();
+      return true;
     } on GitHistoryException catch (error) {
-      if (!mounted) return;
+      if (!mounted) return false;
       if (error.refresh) {
         await _reload(notice: error.message);
       } else {
         setState(() => _error = error.message);
       }
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _syncWithGitHub(GitReview review) async {
+    if (review.changes.isNotEmpty) {
+      final committed = await _commit(review);
+      if (!committed || !mounted) return;
+    }
+
+    final currentReview = _review ?? review;
+    setState(() {
+      _busy = true;
+      _syncing = true;
+      _error = null;
+    });
+    try {
+      final summary = await _coordinator.sync(
+        widget.project,
+        branch: currentReview.branch,
+      );
+      if (!mounted) return;
+      setState(() => _syncSummary = summary);
+      await _reload();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _syncing = false;
+        });
+      }
     }
   }
 
@@ -98,6 +176,11 @@ class _GitHistoryPageState extends State<GitHistoryPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_busy) const LinearProgressIndicator(),
+            _SyncStatusBanner(
+              syncing: _syncing,
+              summary: _syncSummary,
+              canSync: _canSync,
+            ),
             if (_error case final error?)
               Padding(
                 padding: const EdgeInsets.all(16),
@@ -132,15 +215,115 @@ class _GitHistoryPageState extends State<GitHistoryPage> {
               ),
           ],
         ),
-        bottomNavigationBar: review != null && changes.isNotEmpty
+        bottomNavigationBar: review != null
             ? SafeArea(
                 minimum: const EdgeInsets.all(16),
-                child: FilledButton(
-                  onPressed: _busy ? null : () => _commit(review),
-                  child: const Text('端末にコミット'),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (changes.isNotEmpty)
+                      FilledButton(
+                        onPressed: _busy ? null : () => _commit(review),
+                        child: const Text('端末にコミット'),
+                      ),
+                    if (_canSync) ...[
+                      if (changes.isNotEmpty) const SizedBox(height: 8),
+                      OutlinedButton(
+                        onPressed: _busy ? null : () => _syncWithGitHub(review),
+                        child: const Text('GitHub と同期'),
+                      ),
+                    ],
+                  ],
                 ),
               )
             : null,
+      ),
+    );
+  }
+}
+
+class _SyncStatusBanner extends StatelessWidget {
+  const _SyncStatusBanner({
+    required this.syncing,
+    required this.summary,
+    required this.canSync,
+  });
+
+  final bool syncing;
+  final GitSyncSummary? summary;
+  final bool canSync;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = syncing
+        ? GitSyncStatus.syncing
+        : (summary?.status ?? GitSyncStatus.unsynced);
+    final label = switch (status) {
+      GitSyncStatus.unsynced => '未同期',
+      GitSyncStatus.offline => 'オフライン',
+      GitSyncStatus.syncing => '同期中',
+      GitSyncStatus.conflict => '競合',
+      GitSyncStatus.error => 'エラー',
+      GitSyncStatus.synced => '同期済み',
+    };
+    final scheme = Theme.of(context).colorScheme;
+    final background = switch (status) {
+      GitSyncStatus.conflict || GitSyncStatus.error => scheme.errorContainer,
+      GitSyncStatus.synced => scheme.primaryContainer,
+      _ => scheme.surfaceContainerHighest,
+    };
+    final foreground = switch (status) {
+      GitSyncStatus.conflict || GitSyncStatus.error => scheme.onErrorContainer,
+      GitSyncStatus.synced => scheme.onPrimaryContainer,
+      _ => scheme.onSurface,
+    };
+
+    final ahead = summary?.ahead ?? 0;
+    final behind = summary?.behind ?? 0;
+    final hasCounts = !syncing && (ahead > 0 || behind > 0);
+    final detail = !canSync
+        ? 'GitHub 同期の設定がこのビルドに含まれていません。端末内での編集とコミットは利用できます。'
+        : syncing
+        ? 'GitHub と同期しています。'
+        : summary?.message;
+
+    return Container(
+      color: background,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '同期状態: $label',
+                style: TextStyle(
+                  color: foreground,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              if (hasCounts) ...[
+                const SizedBox(width: 12),
+                Text(
+                  '先行 $ahead 件 / 遅延 $behind 件',
+                  style: TextStyle(color: foreground),
+                ),
+              ],
+            ],
+          ),
+          if (detail != null) ...[
+            const SizedBox(height: 4),
+            Text(detail, style: TextStyle(color: foreground)),
+          ],
+          if (!syncing && status == GitSyncStatus.conflict) ...[
+            const SizedBox(height: 4),
+            Text(
+              '競合を解消するため自動同期を停止しました。PC や GitHub 上で変更を統合してから再同期してください。',
+              style: TextStyle(color: foreground),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -209,12 +392,14 @@ class _CommitDialogState extends State<_CommitDialog> {
               initialValue: _email,
               keyboardType: TextInputType.emailAddress,
               decoration: const InputDecoration(labelText: '著者メールアドレス'),
-              validator: (value) =>
-                  RegExp(
-                    r'^[^\s<>@]+@[^\s<>@]+$',
-                  ).hasMatch((value ?? '').trim())
-                  ? null
-                  : '有効なメールアドレスを入力してください。',
+              validator: (value) {
+                final trimmed = (value ?? '').trim();
+                if (RegExp(r'[\x00-\x1f]').hasMatch(trimmed) ||
+                    !RegExp(r'^[^\s<>@]+@[^\s<>@]+$').hasMatch(trimmed)) {
+                  return '有効なメールアドレスを入力してください。';
+                }
+                return null;
+              },
               onSaved: (value) => _email = value!.trim(),
             ),
           ],

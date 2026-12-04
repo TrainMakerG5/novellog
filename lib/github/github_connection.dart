@@ -7,12 +7,16 @@ import 'package:http/http.dart' as http;
 
 import 'git_cloner.dart';
 
+/// GitHub との通信や認証処理で発生する例外を表します。
 class GitHubException implements Exception {
+  /// 指定されたメッセージで例外を生成します。
   const GitHubException(this.message);
 
+  /// ユーザーへ表示するエラーメッセージです。
   final String message;
 }
 
+/// GitHub デバイスフロー認証で発行されたコード情報を保持します。
 class GitHubDeviceCode {
   const GitHubDeviceCode._(
     this.userCode,
@@ -21,25 +25,35 @@ class GitHubDeviceCode {
     this._interval,
   );
 
+  /// ユーザーが GitHub の認証画面へ入力するコードです。
   final String userCode;
   final String _code;
   final DateTime _expires;
   final Duration _interval;
 }
 
+/// 連携済みの GitHub リポジトリ情報を保持します。
 class GitHubRepository {
+  /// リポジトリの完全名、公開設定、既定ブランチを指定して生成します。
   const GitHubRepository({
     required this.fullName,
     required this.isPrivate,
     required this.defaultBranch,
   });
 
+  /// `owner/name` 形式のリポジトリ名です。
   final String fullName;
+
+  /// プライベートリポジトリかどうかを示します。
   final bool isPrivate;
+
+  /// リポジトリの既定ブランチ名です。
   final String? defaultBranch;
 }
 
+/// GitHub への認証、リポジトリ取得、クローン、トークン提供を管理します。
 class GitHubConnection {
+  /// クライアント ID と HTTP クライアントなどを指定して接続管理を生成します。
   GitHubConnection({
     required this.clientId,
     required http.Client client,
@@ -51,23 +65,29 @@ class GitHubConnection {
        _now = now ?? DateTime.now,
        _delay = delay ?? Future<void>.delayed;
 
+  /// GitHub デバイスフローの認証ページ URL です。
   static final devicePage = Uri.https('github.com', '/login/device');
   static const _grant = 'urn:ietf:params:oauth:grant-type:device_code';
   static const _pageSize = 100;
 
+  /// GitHub App の OAuth クライアント ID です。
   final String clientId;
   final http.Client _client;
   final FlutterSecureStorage _storage;
   final DateTime Function() _now;
   final Future<void> Function(Duration) _delay;
 
+  /// クライアント ID が設定されているかどうかを返します。
   bool get isConfigured => clientId.isNotEmpty;
   String get _key => 'novellog.github.session.$clientId';
 
+  /// 現在連携中の GitHub ログイン名を返します。未連携の場合は `null` です。
   Future<String?> connectedLogin() async => (await _load())?.login;
 
+  /// 保存されている GitHub 連携セッションを削除します。
   Future<void> disconnect() => _storage.delete(key: _key);
 
+  /// デバイスフローによるサインインを開始し、認証コード情報を返します。
   Future<GitHubDeviceCode> startSignIn() async {
     final data = await _oauth('/login/device/code', {
       'client_id': clientId,
@@ -84,6 +104,7 @@ class GitHubConnection {
     );
   }
 
+  /// デバイス認証の完了を待機し、成功時はログイン名を返します。
   Future<String?> finishSignIn(
     GitHubDeviceCode code, {
     required bool Function() cancelled,
@@ -133,6 +154,7 @@ class GitHubConnection {
     throw _expiredCode;
   }
 
+  /// 連携アカウントでアクセス可能なリポジトリ一覧を取得します。
   Future<List<GitHubRepository>> repositories() async {
     final session = await _activeSession();
     final repositories = <String, GitHubRepository>{};
@@ -176,6 +198,7 @@ class GitHubConnection {
     return name;
   }
 
+  /// 指定されたリポジトリのブランチ一覧を取得します。
   Future<List<String>> branches(GitHubRepository repository) async {
     final name = _repositoryPath(repository);
     final session = await _activeSession();
@@ -194,6 +217,7 @@ class GitHubConnection {
     }
   }
 
+  /// 指定されたリポジトリとブランチをローカルへクローンします。
   Future<void> clone(
     GitHubRepository repository,
     String branch,
@@ -208,6 +232,12 @@ class GitHubConnection {
       destination: destination,
       token: session.token,
     );
+  }
+
+  /// 有効なアクセストークンを取得し、UI 層へトークンを露出せずに処理を実行します。
+  Future<T> withAccessToken<T>(Future<T> Function(String token) action) async {
+    final session = await _activeSession();
+    return action(session.token);
   }
 
   Stream<Map<String, dynamic>> _pages(

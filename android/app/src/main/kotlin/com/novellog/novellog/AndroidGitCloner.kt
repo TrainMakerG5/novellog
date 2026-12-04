@@ -1,12 +1,8 @@
 package com.novellog.novellog
 
-import android.util.Base64
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.security.KeyStore
-import javax.net.ssl.TrustManagerFactory
-import javax.net.ssl.X509TrustManager
 
 internal class AndroidGitCloner(private val cache: File) {
     private val githubUrl = Regex("""https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+\.git""")
@@ -30,9 +26,7 @@ internal class AndroidGitCloner(private val cache: File) {
 
         try {
             System.loadLibrary("novellog_git")
-            val certificates = File.createTempFile("novellog-ca-", ".pem", cache)
-            try {
-                writeCertificates(certificates)
+            AndroidGitCertificates.withCertificatesFile(cache) { certificates ->
                 val tokenBytes = token.toByteArray()
                 try {
                     when (cloneNative(
@@ -48,28 +42,11 @@ internal class AndroidGitCloner(private val cache: File) {
                 } finally {
                     tokenBytes.fill(0)
                 }
-            } finally {
-                certificates.delete()
             }
         } catch (_: Exception) {
             response.error("clone_failed", null, null)
         } catch (_: LinkageError) {
             response.error("git_unavailable", null, null)
-        }
-    }
-
-    private fun writeCertificates(file: File) {
-        val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-        factory.init(null as KeyStore?)
-        val issuers = factory.trustManagers.filterIsInstance<X509TrustManager>()
-            .flatMap { it.acceptedIssuers.asList() }
-        check(issuers.isNotEmpty())
-        file.bufferedWriter().use { writer ->
-            for (certificate in issuers) {
-                writer.appendLine("-----BEGIN CERTIFICATE-----")
-                writer.appendLine(Base64.encodeToString(certificate.encoded, Base64.NO_WRAP).chunked(64).joinToString("\n"))
-                writer.appendLine("-----END CERTIFICATE-----")
-            }
         }
     }
 

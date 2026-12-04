@@ -2,16 +2,33 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-enum GitChangeKind { added, modified, deleted }
+/// 作業ツリーにおけるファイル変更の種類を表します。
+enum GitChangeKind {
+  /// 新規追加されたファイルです。
+  added,
 
+  /// 内容が変更されたファイルです。
+  modified,
+
+  /// 削除されたファイルです。
+  deleted,
+}
+
+/// 変更された 1 つのファイル情報を保持します。
 class GitChange {
+  /// パスと変更種別を指定して変更情報を生成します。
   const GitChange(this.path, this.kind);
 
+  /// リポジトリルートからの相対パスです。
   final String path;
+
+  /// 変更の種類です。
   final GitChangeKind kind;
 }
 
+/// コミット確認時に取得したブランチと変更一覧のスナップショットです。
 class GitReview {
+  /// ブランチ名、HEAD、ツリー、変更一覧を指定して生成します。
   const GitReview({
     required this.branch,
     required this.head,
@@ -19,33 +36,54 @@ class GitReview {
     required this.changes,
   });
 
+  /// 現在のブランチ名です。
   final String branch;
+
+  /// 確認時点の HEAD コミットハッシュです。
   final String head;
+
+  /// 確認時点の候補ツリーハッシュです。
   final String tree;
+
+  /// 検出された変更の一覧です。
   final List<GitChange> changes;
 }
 
+/// コミットの作成者情報を保持します。
 class GitAuthor {
+  /// 作成者名とメールアドレスを指定して生成します。
   const GitAuthor(this.name, this.email);
 
+  /// 作成者名です。
   final String name;
+
+  /// 作成者のメールアドレスです。
   final String email;
 
+  /// 端末内コミットで使用する既定の作成者情報です。
   static const local = GitAuthor('Novellog', 'novellog@localhost');
 }
 
+/// ローカル履歴の確認やコミットで発生する例外を表します。
 class GitHistoryException implements Exception {
+  /// メッセージと再取得の要否を指定して例外を生成します。
   const GitHistoryException(this.message, {this.refresh = false});
 
+  /// ユーザーへ表示するエラーメッセージです。
   final String message;
+
+  /// 一覧の再取得が必要かどうかを示します。
   final bool refresh;
 }
 
+/// ネイティブの Git 実装を用いてローカルの変更確認とコミットを行います。
 class GitHistory {
+  /// [GitHistory] を生成します。
   const GitHistory();
 
   static const _channel = MethodChannel('novellog/git');
 
+  /// 指定されたプロジェクトの未コミット変更を確認します。
   Future<GitReview> review(Directory project) async {
     final result = await _invoke<Map<Object?, Object?>>('review', {
       'path': project.path,
@@ -80,6 +118,7 @@ class GitHistory {
     throw _invalid;
   }
 
+  /// 確認済みの変更内容を指定された作成者とメッセージでコミットします。
   Future<void> commit(
     Directory project,
     GitReview review,

@@ -1,10 +1,24 @@
 #include "git_clone.h"
 #include "git_history.h"
+#include "git_sync.h"
 
 #include <jni.h>
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static void wipe_and_free(char *text)
+{
+    if (text != NULL) {
+        volatile char *secret = text;
+        size_t length = strlen(text);
+        for (size_t i = 0; i < length; ++i) {
+            secret[i] = 0;
+        }
+        free(text);
+    }
+}
 
 static char *copy_utf8(JNIEnv *env, jbyteArray value)
 {
@@ -38,17 +52,10 @@ JNIEXPORT jint JNICALL Java_com_novellog_novellog_AndroidGitCloner_cloneNative(
         result = novellog_clone(url_text, branch_text, path_text, token_text, certificates_text);
     }
 
-    if (token_text) {
-        volatile char *secret = token_text;
-        size_t length = strlen(token_text);
-        for (size_t i = 0; i < length; i++) {
-            secret[i] = 0;
-        }
-    }
+    wipe_and_free(token_text);
     free(url_text);
     free(branch_text);
     free(path_text);
-    free(token_text);
     free(certificates_text);
     return result;
 }
@@ -152,5 +159,140 @@ done:
     for (size_t i = 0; i < 7; ++i) {
         free(args[i]);
     }
+    return result;
+}
+
+static const char *sync_error_code(int result)
+{
+    switch (result) {
+        case NOVELLOG_SYNC_AUTH_FAILED:
+            return "sync_auth_failed";
+        case NOVELLOG_SYNC_PERMISSION_DENIED:
+            return "sync_permission_denied";
+        case NOVELLOG_SYNC_CERTIFICATE_FAILED:
+            return "sync_certificate_failed";
+        case NOVELLOG_SYNC_OFFLINE:
+            return "sync_offline";
+        case NOVELLOG_SYNC_NON_FAST_FORWARD:
+            return "sync_non_fast_forward";
+        case NOVELLOG_SYNC_NOT_FAST_FORWARD:
+            return "sync_not_fast_forward";
+        case NOVELLOG_SYNC_DIRTY:
+            return "sync_dirty";
+        case NOVELLOG_SYNC_STALE:
+            return "sync_stale";
+        case NOVELLOG_SYNC_BLOCKED:
+            return "sync_blocked";
+        default:
+            return "sync_failed";
+    }
+}
+
+static void report_fetch(
+    const char *branch, const char *head, const char *remote_head,
+    size_t ahead, size_t behind, void *data)
+{
+    review_payload *payload = data;
+    JNIEnv *env = payload->env;
+    jobjectArray fields = new_fields(env, 5);
+    if (!fields) {
+        return;
+    }
+    payload->fields = fields;
+    put_field(env, fields, 0, branch);
+    put_field(env, fields, 1, head);
+    if (remote_head != NULL) {
+        put_field(env, fields, 2, remote_head);
+    }
+    char ahead_text[32];
+    char behind_text[32];
+    snprintf(ahead_text, sizeof(ahead_text), "%zu", ahead);
+    snprintf(behind_text, sizeof(behind_text), "%zu", behind);
+    put_field(env, fields, 3, ahead_text);
+    put_field(env, fields, 4, behind_text);
+}
+
+JNIEXPORT jobjectArray JNICALL Java_com_novellog_novellog_AndroidGitSync_fetchNative(
+    JNIEnv *env, jobject self, jbyteArray path, jbyteArray branch,
+    jbyteArray token, jbyteArray certificates)
+{
+    (void)self;
+    review_payload fetch_data = {env, NULL};
+    char *path_text = copy_utf8(env, path);
+    char *branch_text = copy_utf8(env, branch);
+    char *token_text = copy_utf8(env, token);
+    char *certificates_text = copy_utf8(env, certificates);
+    int result = NOVELLOG_SYNC_FAILED;
+
+    if (path_text && branch_text && token_text && certificates_text) {
+        result = novellog_sync_fetch(
+            path_text, branch_text, token_text, certificates_text, 0,
+            report_fetch, &fetch_data);
+    }
+
+    wipe_and_free(token_text);
+    free(path_text);
+    free(branch_text);
+    free(certificates_text);
+
+    if (result == NOVELLOG_SYNC_OK && (fetch_data.fields || (*env)->ExceptionCheck(env))) {
+        return fetch_data.fields;
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        return NULL;
+    }
+
+    jobjectArray failure = new_fields(env, 1);
+    if (failure) {
+        put_field(env, failure, 0, sync_error_code(result));
+    }
+    return failure;
+}
+
+JNIEXPORT jint JNICALL Java_com_novellog_novellog_AndroidGitSync_pushNative(
+    JNIEnv *env, jobject self, jbyteArray path, jbyteArray branch,
+    jbyteArray head, jbyteArray token, jbyteArray certificates)
+{
+    (void)self;
+    char *path_text = copy_utf8(env, path);
+    char *branch_text = copy_utf8(env, branch);
+    char *head_text = copy_utf8(env, head);
+    char *token_text = copy_utf8(env, token);
+    char *certificates_text = copy_utf8(env, certificates);
+    int result = NOVELLOG_SYNC_FAILED;
+
+    if (path_text && branch_text && head_text && token_text && certificates_text) {
+        result = novellog_sync_push(
+            path_text, branch_text, head_text, token_text, certificates_text, 0);
+    }
+
+    wipe_and_free(token_text);
+    free(path_text);
+    free(branch_text);
+    free(head_text);
+    free(certificates_text);
+    return result;
+}
+
+JNIEXPORT jint JNICALL Java_com_novellog_novellog_AndroidGitSync_fastForwardNative(
+    JNIEnv *env, jobject self, jbyteArray path, jbyteArray branch,
+    jbyteArray head, jbyteArray target)
+{
+    (void)self;
+    char *path_text = copy_utf8(env, path);
+    char *branch_text = copy_utf8(env, branch);
+    char *head_text = copy_utf8(env, head);
+    char *target_text = copy_utf8(env, target);
+    int result = NOVELLOG_SYNC_FAILED;
+
+    if (path_text && branch_text && head_text && target_text) {
+        result = novellog_sync_fast_forward(
+            path_text, branch_text, head_text, target_text);
+    }
+
+    free(path_text);
+    free(branch_text);
+    free(head_text);
+    free(target_text);
     return result;
 }

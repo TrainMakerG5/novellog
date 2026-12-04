@@ -294,4 +294,69 @@ void main() {
     library.cleanupStaleStaging(project);
     expect(stale.existsSync(), isFalse);
   });
+
+  test('Git コミット作成者情報を永続化し、破損や不正値から安全に復旧する', () {
+    expect(library.gitAuthor, isNull);
+
+    library.setGitAuthor(name: ' 綾乃 ', email: ' ayano@example.com ');
+    final restarted = LocalLibrary(root);
+    expect(restarted.gitAuthor, (name: '綾乃', email: 'ayano@example.com'));
+
+    expect(
+      () => library.setGitAuthor(name: '   ', email: 'ayano@example.com'),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(
+      () => library.setGitAuthor(name: '綾乃', email: 'a\nb@example.com'),
+      throwsA(isA<LibraryException>()),
+    );
+
+    final prefs = File(p.join(root.path, 'preferences.json'));
+    prefs.writeAsStringSync('{壊れたJSON');
+    expect(library.gitAuthor, isNull);
+
+    prefs.writeAsStringSync(
+      jsonEncode({'gitAuthorName': 123, 'gitAuthorEmail': 'a@b.c'}),
+    );
+    expect(library.gitAuthor, isNull);
+
+    prefs.writeAsStringSync(
+      jsonEncode({'gitAuthorName': '   ', 'gitAuthorEmail': 'a@b.c'}),
+    );
+    expect(library.gitAuthor, isNull);
+  });
+
+  test('ごみ箱復元で復元先が既に存在する場合に上書きや余分なフォルダ作成を行わない', () {
+    final folder = library.createFolder(project, '原稿');
+    final trashedDraft = library.createDraft(folder, '序章.md')
+      ..writeAsStringSync('退避前の本文');
+    library.trash(trashedDraft);
+    final trashItem = library.trashItems().single;
+
+    final currentDraft = library.createDraft(folder, '序章.md')
+      ..writeAsStringSync('現在の本文');
+
+    expect(
+      () => library.restoreTrashItem(trashItem),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(currentDraft.readAsStringSync(), '現在の本文');
+    expect(library.trashItems(), hasLength(1));
+
+    final blockingFile = library.createDraft(project, '障害物.txt')
+      ..writeAsStringSync('既存ファイル');
+    final blockedItem = TrashItem(
+      id: trashItem.id,
+      name: trashItem.name,
+      originalSegments: [p.basename(project.path), '障害物.txt', '序章.md'],
+      isDirectory: false,
+      isProject: false,
+      deletedAt: trashItem.deletedAt,
+    );
+    expect(
+      () => library.restoreTrashItem(blockedItem),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(blockingFile.readAsStringSync(), '既存ファイル');
+  });
 }
