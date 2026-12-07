@@ -1,7 +1,14 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import 'editor_controller.dart';
 import 'local_library.dart';
+import 'ui/export_page.dart';
+import 'ui/preview_page.dart';
+import 'ui/reference_sheet.dart';
+import 'writing/ruby_preview.dart';
 
 /// 原稿の執筆画面です。IME 変換中を保護しながら確定済みテキストを自動保存します。
 class DraftEditor extends StatefulWidget {
@@ -10,11 +17,15 @@ class DraftEditor extends StatefulWidget {
     required this.fileName,
     required this.draft,
     required this.save,
+    this.library,
+    this.project,
   });
 
   final String fileName;
   final Draft draft;
   final void Function(Draft draft, String text) save;
+  final LocalLibrary? library;
+  final Directory? project;
 
   @override
   State<DraftEditor> createState() => _DraftEditorState();
@@ -118,6 +129,38 @@ class _DraftEditorState extends State<DraftEditor> {
     }
   }
 
+  Future<void> _handleMenuAction(_EditorMenuAction action) async {
+    final text = _textController.text;
+    switch (action) {
+      case _EditorMenuAction.preview:
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => PreviewPage(title: widget.fileName, text: text),
+          ),
+        );
+      case _EditorMenuAction.export:
+        final exportDir = widget.library != null && widget.project != null
+            ? Directory(
+                p.join(
+                  widget.library!.root.path,
+                  'exports',
+                  p.basename(widget.project!.path),
+                ),
+              )
+            : null;
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => ExportPage(
+              title: widget.fileName,
+              text: text,
+              targetDirectory: exportDir,
+              suggestedFileName: widget.fileName,
+            ),
+          ),
+        );
+    }
+  }
+
   @override
   void dispose() {
     _lifecycle.dispose();
@@ -145,6 +188,16 @@ class _DraftEditorState extends State<DraftEditor> {
               leading: BackButton(onPressed: _back),
               title: Text(widget.fileName),
               actions: [
+                if (widget.library != null && widget.project != null)
+                  IconButton(
+                    tooltip: '資料',
+                    onPressed: () => showReferenceSheet(
+                      context,
+                      library: widget.library!,
+                      project: widget.project!,
+                    ),
+                    icon: const Icon(Icons.menu_book_outlined),
+                  ),
                 ValueListenableBuilder<UndoHistoryValue>(
                   valueListenable: _undoController,
                   builder: (context, value, _) {
@@ -168,6 +221,20 @@ class _DraftEditorState extends State<DraftEditor> {
                       ],
                     );
                   },
+                ),
+                PopupMenuButton<_EditorMenuAction>(
+                  tooltip: '原稿メニュー',
+                  onSelected: _handleMenuAction,
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: _EditorMenuAction.preview,
+                      child: Text('プレビュー'),
+                    ),
+                    PopupMenuItem(
+                      value: _EditorMenuAction.export,
+                      child: Text('投稿出力'),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -224,6 +291,11 @@ class _DraftEditorState extends State<DraftEditor> {
                     ),
                   ),
                   const Divider(height: 1),
+                  NovelMarkupToolbar(
+                    controller: _textController,
+                    initiallyExpanded: false,
+                  ),
+                  const Divider(height: 1),
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
@@ -261,3 +333,5 @@ class _DraftEditorState extends State<DraftEditor> {
 }
 
 enum _ExitAction { retry, keepEditing, discard }
+
+enum _EditorMenuAction { preview, export }

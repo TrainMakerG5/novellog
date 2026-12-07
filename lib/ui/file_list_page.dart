@@ -3,12 +3,22 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../analytics/word_count_log.dart';
 import '../editor.dart';
 import '../local_library.dart';
+import '../project/project_config.dart';
+import '../writing/novel_markup.dart';
+import 'character_graph_page.dart';
 import 'dialogs.dart';
+import 'export_page.dart';
 import 'git_history_page.dart';
+import 'project_settings_page.dart';
+import 'search_page.dart';
+import 'word_count_chart_page.dart';
 
 enum _FileAction { rename, move, trash }
+
+enum _ProjectMenuAction { wordCountChart, characterGraph, export, settings }
 
 /// プロジェクト内のフォルダおよび原稿ファイルの一覧画面です。
 class FileList extends StatefulWidget {
@@ -29,6 +39,7 @@ class FileList extends StatefulWidget {
 
 class _FileListState extends State<FileList> {
   List<FileSystemEntity> _entries = const [];
+  Map<String, DirectoryRole> _rootRoles = const {};
   bool _hasGit = false;
   String? _loadError;
 
@@ -51,22 +62,34 @@ class _FileListState extends State<FileList> {
 
   void _reload() {
     final hasGit = widget.library.hasGitDirectory(widget.project);
+    final atProjectRoot = p.equals(
+      p.normalize(widget.directory.absolute.path),
+      p.normalize(widget.project.absolute.path),
+    );
     try {
       final loaded = widget.library.entries(widget.directory);
+      final rootRoles = atProjectRoot
+          ? ProjectConfig.loadSafe(
+              widget.project,
+            ).resolveRootFolderRoles(widget.project)
+          : const <String, DirectoryRole>{};
       setState(() {
         _entries = loaded;
+        _rootRoles = rootRoles;
         _hasGit = hasGit;
         _loadError = null;
       });
     } on LibraryException catch (error) {
       setState(() {
         _entries = const [];
+        _rootRoles = const {};
         _hasGit = hasGit;
         _loadError = error.message;
       });
     } on FileSystemException {
       setState(() {
         _entries = const [];
+        _rootRoles = const {};
         _hasGit = hasGit;
         _loadError = 'ファイル一覧を読み込めませんでした。';
       });
@@ -123,7 +146,18 @@ class _FileListState extends State<FileList> {
         page = DraftEditor(
           fileName: p.basename(file.path),
           draft: widget.library.read(file),
-          save: (draft, text) => widget.library.save(file, draft, text),
+          save: (draft, text) {
+            widget.library.save(file, draft, text);
+            try {
+              WordCountLog(
+                widget.library.root,
+              ).recordDirectorySnapshot(widget.project);
+            } on Object {
+              // 文字数ログの記録失敗では原稿の保存を妨げません。
+            }
+          },
+          library: widget.library,
+          project: widget.project,
         );
       }
       await Navigator.of(
@@ -181,12 +215,166 @@ class _FileListState extends State<FileList> {
     });
   }
 
+  String _resolveProjectTitle() {
+    final title = ProjectConfig.loadSafe(widget.project).title?.trim();
+    return (title != null && title.isNotEmpty)
+        ? title
+        : p.basename(widget.project.path);
+  }
+
+  List<ExportChapter> _collectExportChapters() {
+    final root = Directory(p.normalize(widget.project.absolute.path));
+    final config = ProjectConfig.loadSafe(root);
+    final resolved = config.resolveDirectories(root);
+    final manuscriptsDir = resolved[DirectoryRole.manuscripts];
+    final scanRoot = manuscriptsDir ?? root;
+    final excludedDirs = <String>{
+      for (final entry in resolved.entries)
+        if (entry.key != DirectoryRole.manuscripts)
+          p.normalize(entry.value.absolute.path),
+    };
+
+    final files = <File>[];
+    void walk(Directory directory) {
+      final normalizedDir = p.normalize(directory.absolute.path);
+      if (excludedDirs.contains(normalizedDir)) return;
+      final List<FileSystemEntity> entries;
+      try {
+        if (FileSystemEntity.typeSync(normalizedDir, followLinks: false) !=
+            FileSystemEntityType.directory) {
+          return;
+        }
+        entries = Directory(normalizedDir).listSync(followLinks: false)
+          ..sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
+      } on FileSystemException {
+        return;
+      }
+
+      for (final entry in entries) {
+        final name = p.basename(entry.path);
+        if (name.startsWith('.')) continue;
+        final FileSystemEntityType type;
+        try {
+          type = FileSystemEntity.typeSync(entry.path, followLinks: false);
+        } on FileSystemException {
+          continue;
+        }
+        if (type == FileSystemEntityType.directory) {
+          walk(Directory(entry.path));
+        } else if (type == FileSystemEntityType.file && _isDraftFile(name)) {
+          files.add(File(entry.path));
+        }
+      }
+    }
+
+    walk(scanRoot);
+
+    final chapters = <ExportChapter>[];
+    for (final file in files) {
+      try {
+        final draft = widget.library.read(file);
+        chapters.add(
+          ExportChapter(
+            title: p.basenameWithoutExtension(file.path),
+            content: draft.text,
+          ),
+        );
+      } on LibraryException {
+        // 読み込めないファイルはスキップして他の章の出力を継続します。
+      } on FileSystemException {
+        // 読み込み失敗時はスキップして他の章の出力を継続します。
+      }
+    }
+    return chapters;
+  }
+
+  static bool _isDraftFile(String name) => const {
+    '.txt',
+    '.md',
+    '.markdown',
+  }.contains(p.extension(name).toLowerCase());
+
+  Future<void> _openWordCountChart() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => WordCountChartPage(
+          wordCountLog: WordCountLog(widget.library.root),
+          project: widget.project,
+          projectTitle: _resolveProjectTitle(),
+        ),
+      ),
+    );
+    if (mounted) _reload();
+  }
+
+  Future<void> _openCharacterGraph() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => CharacterGraphPage(
+          library: widget.library,
+          project: widget.project,
+          projectTitle: _resolveProjectTitle(),
+        ),
+      ),
+    );
+    if (mounted) _reload();
+  }
+
+  Future<void> _openExport() async {
+    final chapters = _collectExportChapters();
+    final exportDir = Directory(
+      p.join(
+        widget.library.root.path,
+        'exports',
+        p.basename(widget.project.path),
+      ),
+    );
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ExportPage(
+          title: _resolveProjectTitle(),
+          chapters: chapters,
+          targetDirectory: exportDir,
+          validateFileName: (name) => widget.library.validateEntryName(name),
+        ),
+      ),
+    );
+    if (mounted) _reload();
+  }
+
+  Future<void> _openProjectSettings() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ProjectSettingsPage(
+          library: widget.library,
+          project: widget.project,
+        ),
+      ),
+    );
+    if (mounted) _reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: Text(p.basename(widget.directory.path)),
         actions: [
+          IconButton(
+            tooltip: '検索',
+            onPressed: () async {
+              await Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => SearchPage(
+                    library: widget.library,
+                    project: widget.project,
+                  ),
+                ),
+              );
+              if (mounted) _reload();
+            },
+            icon: const Icon(Icons.search),
+          ),
           if (_hasGit)
             IconButton(
               tooltip: '変更とコミット',
@@ -208,6 +396,63 @@ class _FileListState extends State<FileList> {
             onPressed: () => _create(folder: true),
             icon: const Icon(Icons.create_new_folder_outlined),
           ),
+          PopupMenuButton<_ProjectMenuAction>(
+            tooltip: '作品メニュー',
+            onSelected: (action) {
+              switch (action) {
+                case _ProjectMenuAction.wordCountChart:
+                  _openWordCountChart();
+                case _ProjectMenuAction.characterGraph:
+                  _openCharacterGraph();
+                case _ProjectMenuAction.export:
+                  _openExport();
+                case _ProjectMenuAction.settings:
+                  _openProjectSettings();
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: _ProjectMenuAction.wordCountChart,
+                child: Row(
+                  children: [
+                    Icon(Icons.show_chart),
+                    SizedBox(width: 12),
+                    Text('文字数推移'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: _ProjectMenuAction.characterGraph,
+                child: Row(
+                  children: [
+                    Icon(Icons.group_outlined),
+                    SizedBox(width: 12),
+                    Text('人物相関図'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: _ProjectMenuAction.export,
+                child: Row(
+                  children: [
+                    Icon(Icons.save_alt),
+                    SizedBox(width: 12),
+                    Text('投稿出力'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: _ProjectMenuAction.settings,
+                child: Row(
+                  children: [
+                    Icon(Icons.settings_outlined),
+                    SizedBox(width: 12),
+                    Text('作品設定'),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ],
       ),
       body: _loadError != null
@@ -219,13 +464,41 @@ class _FileListState extends State<FileList> {
               itemCount: _entries.length,
               itemBuilder: (_, index) {
                 final entry = _entries[index];
+                final name = p.basename(entry.path);
+                final role = entry is Directory ? _rootRoles[name] : null;
+                final colorScheme = Theme.of(context).colorScheme;
+                final textTheme = Theme.of(context).textTheme;
                 return ListTile(
                   leading: Icon(
                     entry is Directory
                         ? Icons.folder_outlined
                         : Icons.description_outlined,
                   ),
-                  title: Text(p.basename(entry.path)),
+                  title: Text(name),
+                  subtitle: role != null
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colorScheme.secondaryContainer,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                role.label,
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: colorScheme.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      : null,
                   onTap: () => _open(entry),
                   trailing: PopupMenuButton<_FileAction>(
                     tooltip: '項目の操作',

@@ -18,6 +18,8 @@ internal class AndroidGitHistory {
             when (call.method) {
                 "review" -> review(project, response)
                 "commit" -> commit(project, call, response)
+                "log" -> log(project, call, response)
+                "diff" -> diff(project, call, response)
                 else -> response.notImplemented()
             }
         } catch (_: Exception) {
@@ -57,7 +59,65 @@ internal class AndroidGitHistory {
         }
     }
 
+    private fun log(path: String, call: MethodCall, response: MethodChannel.Result) {
+        val limit = call.argument<Int>("limit") ?: 50
+        val fields = logNative(path.toByteArray(), limit)
+        if (fields.size == 1) {
+            response.error(fields.single().decodeToString(), null, null)
+            return
+        }
+        require(fields.size % 4 == 0)
+        val entries = List(fields.size / 4) { index ->
+            val start = index * 4
+            mapOf(
+                "oid" to fields[start].decodeToString(),
+                "timestamp" to fields[start + 1].decodeToString().toLong(),
+                "author" to fields[start + 2].decodeToString(),
+                "summary" to fields[start + 3].decodeToString()
+            )
+        }
+        response.success(entries)
+    }
+
+    private fun diff(path: String, call: MethodCall, response: MethodChannel.Result) {
+        val oid = call.argument<String>("commitOid").orEmpty()
+        val fields = diffNative(path.toByteArray(), oid.toByteArray())
+        if (fields.size == 1) {
+            response.error(fields.single().decodeToString(), null, null)
+            return
+        }
+        var index = 0
+        fun next() = fields[index++].decodeToString()
+
+        require(next() == "ok")
+        val truncated = next() == "1"
+        val files = buildList {
+            while (index < fields.size) {
+                require(next() == "F")
+                val filePath = next()
+                val kind = next()
+                val isBinary = next() == "1"
+                val lineCount = next().toInt()
+                require(lineCount in 0..((fields.size - index) / 4))
+                val lines = List(lineCount) {
+                    mapOf(
+                        "kind" to next(),
+                        "oldLineNumber" to next().toInt(),
+                        "newLineNumber" to next().toInt(),
+                        "content" to next()
+                    )
+                }
+                add(mapOf("path" to filePath, "kind" to kind, "isBinary" to isBinary, "lines" to lines))
+            }
+        }
+        response.success(mapOf("truncated" to truncated, "files" to files))
+    }
+
     private external fun reviewNative(path: ByteArray): Array<ByteArray>
 
     private external fun commitNative(values: Array<ByteArray>): Int
+
+    private external fun logNative(path: ByteArray, limit: Int): Array<ByteArray>
+
+    private external fun diffNative(path: ByteArray, commitOid: ByteArray): Array<ByteArray>
 }

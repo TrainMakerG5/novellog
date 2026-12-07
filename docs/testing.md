@@ -63,3 +63,16 @@ Android 実機では試験用リポジトリをクローンしてから機内モ
 ネイティブテスト（`test/native/git_sync_fixture.c`、`test/native/git_sync_test.py`）では SHA-1 と SHA-256 のローカルベアリポジトリを用い、単一ブランチ Fetch・非強制 Push・非 fast-forward 拒否・`GIT_CHECKOUT_SAFE` による fast-forward・一時ディレクトリ除外を検証する設計としている。
 
 Android 実機では架空の原稿用リポジトリを用いて、Push、他端末／PC 側の更新を取り込む fast-forward、双方のコミットが分岐した際の競合停止、および機内モードでのオフライン表示を確認する。実機上での GitHub 同期手順は未検証。
+
+## Phase 3・Phase 4（Android 完結機能）のテストと検証
+
+自動テストでは一時ディレクトリと架空データを用いて以下を検証する。
+
+- `test/project_config_test.dart`: `.novellog.json` の読み書き、未知フィールドの保持、パス逸脱拒否、6 役割の日英自動推定と明示設定の優先、`sync.commitFormat` 展開
+- `test/project_search_test.dart`: ファイル名・全文検索、役割フィルタ、隠し項目・シンボリックリンク・不正 UTF-8 の安全な除外
+- `test/novel_markup_test.dart`: ルビ・傍点パース、なろう・カクヨム・HTML・プレーンテキスト出力、記号ツールバー、横書き・縦書きプレビュー、出力画面
+- `test/word_count_log_test.dart`: 日次文字数スナップショット記録・推移算出、文字数推移グラフ UI、模擬 MethodChannel によるコミット履歴・差分 UI
+- `test/character_graph_test.dart`: 登場人物抽出、別名・見出し解析、本文出現・段落共起集計、カスタム関係永続化、決定的レイアウト、相関図 UI
+- `test/native/git_history_fixture.c` / `test/native/git_history_test.py`: SHA-1 / SHA-256 での `log`・`diff`・上限・除外ルール（Linux CI で実行）
+
+Android 実機での作品設定・創作資料シート・縦書きプレビュー・投稿出力・コミット履歴／差分・文字数推移・人物相関図の操作検証は未実施である。

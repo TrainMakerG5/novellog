@@ -20,7 +20,7 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, response ->
             when (call.method) {
                 "clone" -> cloner.handle(call, response)
-                "review", "commit" -> history.handle(call, response)
+                "review", "commit", "log", "diff" -> history.handle(call, response)
                 "fetch", "push", "fastForward" -> sync.handle(call, response)
                 else -> response.notImplemented()
             }

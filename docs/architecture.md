@@ -1,34 +1,36 @@
 # アーキテクチャと技術選定
 
-Flutter と Dart で Android アプリを構築し、Material 3 を採用する。責務ごとに次の 3 層へモジュールを分離する。
+Flutter と Dart で Android アプリを構築し、Material 3（`material_ui` パッケージ）を採用する。責務ごとにモジュールを分離する。
 
-- **UI 層（`lib/main.dart`, `lib/editor.dart`, `lib/ui/`）**: プロジェクト一覧、ファイル一覧、ごみ箱、執筆画面、共通ダイアログへ分割する。各一覧画面は描画処理の中でファイル操作を直接呼ばず、状態として読み込んだ結果を保持し、失敗時はエラー表示と再読み込みへフォールバックする。
+- **UI 層（`lib/main.dart`, `lib/editor.dart`, `lib/ui/`）**: プロジェクト一覧、ファイル一覧、ごみ箱、執筆画面、検索、作品設定、資料シート、プレビュー（横書き・縦書き）、投稿出力、Git 履歴・差分、文字数推移グラフ、人物相関図、共通ダイアログへ分割する。各画面は描画処理の中でファイル操作を直接呼ばず、状態として読み込んだ結果を保持し、失敗時はエラー表示やフォールバックで安全に復旧する。
 - **編集状態層（`lib/editor_controller.dart`）**: `DraftEditorController` が確定済みテキスト、IME 変換状態、デバウンス自動保存、保存失敗理由、文字数と行数の集計キャッシュを管理し、永続化はローカルファイル層へ委ねる。
 - **ローカルファイル層（`lib/local_library.dart`）**: `LocalLibrary` と `Draft` にパス境界とシンボリックリンクの検査、UTF-8・BOM・改行コードの検証と正規化、原子的書き込み、設定ファイル、ごみ箱の退避・復元・完全削除を集約する。
+- **プロジェクト設定・検索層（`lib/project/`）**: `ProjectConfig`（`project_config.dart`）が `.novellog.json` の解析・未知キー保持・原子的保存・ディレクトリ役割解決・コミットメッセージ展開を担い、`ProjectSearch`（`project_search.dart`）がプロジェクト横断のファイル名・本文検索を担う。
+- **小説執筆・組版・出力層（`lib/writing/`）**: `NovelMarkupParser` と `NovelExporter`（`novel_markup.dart`）がルビ・傍点記法の解析と各形式への変換を担当し、`ruby_preview.dart` が `HorizontalNovelPreview`、読み取り専用 `CustomPainter` ベースの `VerticalNovelPreview`（横逆スクロールで右から左へ列組み）、および IME 変換保護付きの `NovelMarkupToolbar` を提供する。縦書き状態での直接編集は今後の検討対象とする。
+- **分析・相関図層（`lib/analytics/`）**: `WordCountLog`（`word_count_log.dart`）が書記素単位の文字数集計と日別スナップショット管理を行い、`CharacterGraphAnalyzer`・`CustomRelationStore`・`CharacterGraphLayout`（`character_graph.dart`）が登場人物ファイル抽出、段落共起集計、カスタム関係永続化、円周初期配置＋Fruchterman-Reingold 力学モデルによる決定的レイアウトを担う。
 
-作品はアプリ専用のデータ領域内のディレクトリで管理する。Phase 1 の設定、最近開いた一覧、ごみ箱メタデータには JSON を使用し、SQLite は検索索引などが必要になった時点で再検討する。
+作品はアプリ専用のデータ領域内のディレクトリで管理する。アプリ設定、最近開いた一覧、ごみ箱メタデータに加え、文字数推移ログ（`word_count_log.json`）やカスタム人物関係（`character_relations.json`）も作品ディレクトリの外にある `LocalLibrary.root` 配下へ JSON で保存し、リポジトリ内容と端末固有メタデータを分離する。SQLite はさらなる索引が必要になった時点で再検討する。
 
 ## Git と認証
 
-Phase 2 の Git 実装は、第一候補として libgit2 と Dart FFI を採用する。C 実装を Android と将来の Windows・iOS で共有でき、HTTPS の資格情報をコールバックで渡せる点が利点である。ライセンスは GPLv2 とリンク例外が適用される。Android NDK で ABI ごとにビルドし、TLS 証明書検証、成果物のライセンス表示、ライブラリ更新を管理する。Android 実機でのクローンと、同期処理での採用は今後検証する。[libgit2](https://libgit2.org/) · [資格情報 API](https://libgit2.org/docs/reference/main/credential/index.html)
+Git 実装は、第一候補として libgit2 と Dart/Kotlin JNI ブリッジを採用している。C 実装を Android と将来の Windows・iOS で共有でき、HTTPS の資格情報をコールバックで渡せる点が利点である。ライセンスは GPLv2 とリンク例外が適用される。Android NDK で ABI ごとにビルドし、TLS 証明書検証、成果物のライセンス表示、ライブラリ更新を管理する。将来の Windows・iOS 対応および Android 実機での GitHub 実接続同期は今後の検証課題である。[libgit2](https://libgit2.org/) · [資格情報 API](https://libgit2.org/docs/reference/main/credential/index.html)
 
 比較候補の JGit は EDL 1.0 の Java 実装であり、JVM 側の保守は容易だが、Android での依存 API 互換性の検証が必要となり、将来の iOS 対応時には別実装が求められる。Git CLI の同梱は Android 向けバイナリの配布とプロセス管理が必要になる。また、GitHub REST API はアカウントやリポジトリの列挙には有用だが、オフラインでの Git 操作を提供しない。[Eclipse JGit](https://projects.eclipse.org/projects/technology.jgit)
 
-認証の第一候補は GitHub App のデバイスフローとする。選択したリポジトリに対する Contents の読み書きと Metadata の読み取りのみを要求する。端末へのクライアント秘密情報の同梱を避け、取得したトークンは OS の安全なストレージに保管する。更新トークンの取り扱いはアプリ登録構成と合わせて検証する。OAuth App の `repo` スコープは権限範囲が広すぎるため避け、fine-grained PAT の手入力は試験導入時の候補に留める。[GitHub App のユーザー認証](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app)
+認証には GitHub App のデバイスフローを採用し、選択したリポジトリに対する Contents の読み書きと Metadata の読み取りのみを要求する。端末へのクライアント秘密情報の同梱を避け、取得したトークンは OS の安全なストレージに保管する。OAuth App の `repo` スコープは権限範囲が広すぎるため避けている。[GitHub App のユーザー認証](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app)
 
-将来の Git インターフェースは `clone`、`status`、`commit`、`fetch`、統合、`push`、`diff`、`log` を提供し、ローカル保存処理と分離する。同期状態、認証、ディレクトリ役割の推定、作品設定の解析も、各機能の追加時に独立したモジュールとして分離する。
-
+Git インターフェース（`lib/github/git_history.dart`, `git_cloner.dart`, `git_sync.dart`）は `clone`、`review`、`commit`、`log`、`diff`、`fetch`、fast-forward、`push` を提供し、ローカル保存処理と分離している。
 
 ## デバイスフローの実装
 
 GitHub の認証とアクセス可能なリポジトリの列挙は `GitHubConnection` に集約する。Flutter の `http` で通信し、承認ページは `url_launcher` でシステムブラウザーに開く。Android での資格情報の保管には `flutter_secure_storage` を使う。クライアント ID はビルド設定から受け取り、トークンと有効期限は端末に保持する。期限が近いときは次のリポジトリ一覧取得前に更新する。デバイスフローで取得したトークンの更新にはクライアントシークレットが不要である。 [トークンの更新](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)
 
-リポジトリ一覧は GitHub App のインストールと、各インストールでユーザーに許可されたリポジトリをページ単位で取得する。リポジトリの検証に必要な最小権限から開始し、読み取り試験では Contents の読み取り、Push を含む同期では Contents の書き込みを使う。 [インストール用 REST API](https://docs.github.com/en/rest/apps/installations)
+リポジトリ一覧は GitHub App のインストールと、各インストールでユーザーに許可されたリポジトリをページ単位で取得する。 [インストール用 REST API](https://docs.github.com/en/rest/apps/installations)
 
-## Android でのクローン
+## Android でのネイティブ Git 実装
 
-Dart の `GitCloner` を Android の MethodChannel と JNI で実装する。クローンはバックグラウンドで処理し、libgit2 1.9.7 と Mbed TLS 3.6.8 を静的リンクする。認証トークンは GitHub HTTPS 接続の認証コールバックに渡し、リモート URL には含めない。端末が信頼する CA で証明書を検証し、HTTP リダイレクトを無効にする。依存ライブラリのライセンスは APK の `assets/licenses` に同梱する。
+Dart の `GitCloner`・`GitHistory`・`GitSyncCoordinator` を Android の MethodChannel と JNI（`AndroidGitHistory.kt`, `git_bridge.c`, `git_history.c`, `git_sync.c`）で実装する。libgit2 1.9.7 と Mbed TLS 3.6.8 を静的リンクし、認証トークンは GitHub HTTPS 接続の認証コールバックに渡し、リモート URL には含めない。端末が信頼する CA で証明書を検証し、HTTP リダイレクトを無効にする。依存ライブラリのライセンスは APK の `assets/licenses` に同梱する。
 
-Android 向けのネイティブ構成は小さな JNI ブリッジに集約した。対応プラットフォーム追加時は同じ Dart インターフェースを使い、FFI を含む接続方法を再検討する。Git オブジェクト形式 SHA-256 には libgit2 の実験的オプションを有効にしている。SHA-1 と SHA-256 の認証付きクローンをローカル HTTPS サーバーで確認した。 [libgit2 1.9.7](https://github.com/libgit2/libgit2/releases/tag/v1.9.7)
+`log`（`novellog_git_log`）は HEAD から `git_revwalk` で既定 50 件（上限 500 件）のコミットを取得し、`diff`（`novellog_git_diff`）は指定コミット対第 1 親（または HEAD 対作業ツリー）の行単位差分をファイル数（200）・行数（2000）・バイト数（512 KB）の上限とバイナリ判定付きで返す。対応プラットフォーム（Windows・iOS）追加時は同じ Dart インターフェースを使い、FFI を含む接続方法を再検討する。Git オブジェクト形式 SHA-256 には libgit2 の実験的オプションを有効にしている。 [libgit2 1.9.7](https://github.com/libgit2/libgit2/releases/tag/v1.9.7)
 
-既存のプロジェクト保存領域内の非表示の一時ディレクトリに作業ツリーを書き出す。クローン完了後に衝突を再確認し、作業ツリーと `.git` を一緒にプロジェクトとして登録する。プロジェクト名の変更後も Git メタデータは作業ツリーと一緒に移動する。
+クローン時は既存のプロジェクト保存領域内の非表示の一時ディレクトリに作業ツリーを書き出し、完了後に衝突を再確認して作業ツリーと `.git` を一緒にプロジェクトとして登録する。プロジェクト名の変更後も Git メタデータは作業ツリーと一緒に移動する。

@@ -3,6 +3,7 @@
 #include "git_sync.h"
 
 #include <jni.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,9 @@ static void wipe_and_free(char *text)
 
 static char *copy_utf8(JNIEnv *env, jbyteArray value)
 {
+    if (!value || (*env)->ExceptionCheck(env)) {
+        return NULL;
+    }
     jsize length = (*env)->GetArrayLength(env, value);
     char *buffer = calloc((size_t)length + 1, 1);
     if (buffer == NULL) {
@@ -65,23 +69,52 @@ typedef struct {
     jobjectArray fields;
 } review_payload;
 
-static void put_field(JNIEnv *env, jobjectArray fields, jsize index, const char *text)
+static int put_field_bytes(JNIEnv *env, jobjectArray fields, jsize index, const char *text, size_t length)
 {
-    jsize length = (jsize)strlen(text);
-    jbyteArray bytes = (*env)->NewByteArray(env, length);
-    if (bytes) {
-        (*env)->SetByteArrayRegion(env, bytes, 0, length, (const jbyte *)text);
-        if (!(*env)->ExceptionCheck(env)) {
-            (*env)->SetObjectArrayElement(env, fields, index, bytes);
-        }
-        (*env)->DeleteLocalRef(env, bytes);
+    if (length > INT_MAX || (*env)->ExceptionCheck(env)) {
+        return -1;
     }
+    jbyteArray bytes = (*env)->NewByteArray(env, (jsize)length);
+    if (!bytes) {
+        return -1;
+    }
+    if (length > 0) {
+        (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)length, (const jbyte *)text);
+    }
+    if (!(*env)->ExceptionCheck(env)) {
+        (*env)->SetObjectArrayElement(env, fields, index, bytes);
+    }
+    (*env)->DeleteLocalRef(env, bytes);
+    return (*env)->ExceptionCheck(env) ? -1 : 0;
+}
+
+static int put_field(JNIEnv *env, jobjectArray fields, jsize index, const char *text)
+{
+    return put_field_bytes(env, fields, index, text, strlen(text));
 }
 
 static jobjectArray new_fields(JNIEnv *env, jsize count)
 {
     jclass byte_array = (*env)->FindClass(env, "[B");
-    return byte_array ? (*env)->NewObjectArray(env, count, byte_array, NULL) : NULL;
+    if (!byte_array) {
+        return NULL;
+    }
+    jobjectArray fields = (*env)->NewObjectArray(env, count, byte_array, NULL);
+    (*env)->DeleteLocalRef(env, byte_array);
+    return fields;
+}
+
+static jobjectArray history_failure(JNIEnv *env, int result)
+{
+    if ((*env)->ExceptionCheck(env)) {
+        return NULL;
+    }
+    jobjectArray failure = new_fields(env, 1);
+    if (failure) {
+        put_field(env, failure, 0,
+            result == NOVELLOG_HISTORY_BLOCKED ? "history_blocked" : "history_failed");
+    }
+    return failure;
 }
 
 static void report_review(
@@ -123,15 +156,10 @@ JNIEXPORT jobjectArray JNICALL Java_com_novellog_novellog_AndroidGitHistory_revi
         ? novellog_git_review(path_text, report_review, &review)
         : NOVELLOG_HISTORY_FAILED;
     free(path_text);
-    if (review.fields || (*env)->ExceptionCheck(env)) {
+    if (review.fields) {
         return review.fields;
     }
-    jobjectArray failure = new_fields(env, 1);
-    if (failure) {
-        put_field(env, failure, 0,
-            result == NOVELLOG_HISTORY_BLOCKED ? "history_blocked" : "history_failed");
-    }
-    return failure;
+    return history_failure(env, result);
 }
 
 JNIEXPORT jint JNICALL Java_com_novellog_novellog_AndroidGitHistory_commitNative(
@@ -160,6 +188,139 @@ done:
         free(args[i]);
     }
     return result;
+}
+
+typedef struct {
+    JNIEnv *env;
+    jobjectArray fields;
+    jsize used;
+    jsize line_count_index;
+    int line_count;
+} history_fields;
+
+static int append_history_field(history_fields *data, const char *value)
+{
+    return put_field(data->env, data->fields, data->used++, value);
+}
+
+static jobjectArray finish_history_fields(history_fields *data, int result)
+{
+    JNIEnv *env = data->env;
+    if (result != NOVELLOG_HISTORY_OK) {
+        return history_failure(env, result);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        return NULL;
+    }
+    jobjectArray fields = new_fields(env, data->used);
+    if (!fields) {
+        return NULL;
+    }
+    for (jsize i = 0; i < data->used; ++i) {
+        jobject field = (*env)->GetObjectArrayElement(env, data->fields, i);
+        if ((*env)->ExceptionCheck(env)) {
+            return NULL;
+        }
+        (*env)->SetObjectArrayElement(env, fields, i, field);
+        (*env)->DeleteLocalRef(env, field);
+        if ((*env)->ExceptionCheck(env)) {
+            return NULL;
+        }
+    }
+    return fields;
+}
+
+static int report_log_entry(
+    const char *oid, int64_t timestamp, const char *author,
+    const char *summary, size_t summary_len, void *payload)
+{
+    history_fields *data = payload;
+    char timestamp_text[32];
+    snprintf(timestamp_text, sizeof(timestamp_text), "%" PRId64, timestamp);
+    return append_history_field(data, oid) || append_history_field(data, timestamp_text) ||
+        append_history_field(data, author) ||
+        put_field_bytes(data->env, data->fields, data->used++, summary, summary_len);
+}
+
+JNIEXPORT jobjectArray JNICALL Java_com_novellog_novellog_AndroidGitHistory_logNative(
+    JNIEnv *env, jobject self, jbyteArray path, jint limit)
+{
+    (void)self;
+    char *path_text = copy_utf8(env, path);
+    if (!path_text || limit < 0) {
+        free(path_text);
+        return history_failure(env, NOVELLOG_HISTORY_FAILED);
+    }
+    history_fields data = {env, new_fields(env, 4 * NOVELLOG_LOG_MAX_ENTRIES), 0, -1, 0};
+    int result = data.fields
+        ? novellog_git_log(path_text, (size_t)limit, report_log_entry, &data)
+        : NOVELLOG_HISTORY_FAILED;
+    free(path_text);
+    return finish_history_fields(&data, result);
+}
+
+static int write_line_count(history_fields *data)
+{
+    if (data->line_count_index < 0) {
+        return 0;
+    }
+    char count[32];
+    snprintf(count, sizeof(count), "%d", data->line_count);
+    return put_field(data->env, data->fields, data->line_count_index, count);
+}
+
+static int report_diff_file(const char *path, const char *kind, int is_binary, void *payload)
+{
+    history_fields *data = payload;
+    if (write_line_count(data) || append_history_field(data, "F") ||
+        append_history_field(data, path) || append_history_field(data, kind) ||
+        append_history_field(data, is_binary ? "1" : "0")) {
+        return -1;
+    }
+    data->line_count_index = data->used++;
+    data->line_count = 0;
+    return 0;
+}
+
+static int report_diff_line(
+    char origin, int old_lineno, int new_lineno, const char *content, size_t content_len, void *payload)
+{
+    history_fields *data = payload;
+    const char *kind = origin == '+' ? "added" : origin == '-' ? "deleted" : "context";
+    char old_number[32];
+    char new_number[32];
+    snprintf(old_number, sizeof(old_number), "%d", old_lineno);
+    snprintf(new_number, sizeof(new_number), "%d", new_lineno);
+    ++data->line_count;
+    return append_history_field(data, kind) || append_history_field(data, old_number) ||
+        append_history_field(data, new_number) ||
+        put_field_bytes(data->env, data->fields, data->used++, content, content_len);
+}
+
+JNIEXPORT jobjectArray JNICALL Java_com_novellog_novellog_AndroidGitHistory_diffNative(
+    JNIEnv *env, jobject self, jbyteArray path, jbyteArray commit_oid)
+{
+    (void)self;
+    char *path_text = copy_utf8(env, path);
+    char *oid_text = copy_utf8(env, commit_oid);
+    int result = NOVELLOG_HISTORY_FAILED;
+    history_fields data = {env, NULL, 2, -1, 0};
+    if (path_text && (!commit_oid || oid_text)) {
+        data.fields = new_fields(env, 2 + 5 * NOVELLOG_DIFF_MAX_FILES + 4 * NOVELLOG_DIFF_MAX_LINES);
+        if (data.fields) {
+            int truncated;
+            result = novellog_git_diff(path_text, oid_text,
+                report_diff_file, report_diff_line, &data, &truncated);
+            if (result == NOVELLOG_HISTORY_OK &&
+                (write_line_count(&data) || put_field(env, data.fields, 0, "ok") ||
+                 put_field(env, data.fields, 1, truncated ? "1" : "0"))) {
+                result = NOVELLOG_HISTORY_FAILED;
+            }
+        }
+    }
+    free(path_text);
+    free(oid_text);
+    return finish_history_fields(&data, result);
 }
 
 static const char *sync_error_code(int result)

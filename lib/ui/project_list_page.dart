@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../local_library.dart';
+import '../project/project_config.dart';
 import 'dialogs.dart';
 import 'file_list_page.dart';
 import 'github_page.dart';
@@ -30,6 +31,7 @@ class ProjectList extends StatefulWidget {
 
 class _ProjectListState extends State<ProjectList> {
   List<Directory> _projects = const [];
+  Map<String, String?> _projectTitles = const {};
   String? _loadError;
 
   @override
@@ -38,21 +40,32 @@ class _ProjectListState extends State<ProjectList> {
     _reload();
   }
 
+  String? _readTitle(Directory project) {
+    final title = ProjectConfig.loadSafe(project).title?.trim();
+    return (title == null || title.isEmpty) ? null : title;
+  }
+
   void _reload() {
     try {
       final loaded = widget.library.projects();
+      final titles = <String, String?>{
+        for (final project in loaded) project.path: _readTitle(project),
+      };
       setState(() {
         _projects = loaded;
+        _projectTitles = titles;
         _loadError = null;
       });
     } on LibraryException catch (error) {
       setState(() {
         _projects = const [];
+        _projectTitles = const {};
         _loadError = error.message;
       });
     } on FileSystemException {
       setState(() {
         _projects = const [];
+        _projectTitles = const {};
         _loadError = 'プロジェクト一覧を読み込めませんでした。';
       });
     }
@@ -196,33 +209,33 @@ class _ProjectListState extends State<ProjectList> {
                 ),
                 const SizedBox(height: 12),
                 if (_projects.isEmpty) const Text('プロジェクトを作成して執筆を始めましょう。'),
-                for (final project in _projects)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.auto_stories_outlined),
-                    title: Text(p.basename(project.path)),
-                    onTap: () => _open(project),
-                    trailing: PopupMenuButton<_ProjectAction>(
-                      tooltip: 'プロジェクトの操作',
-                      onSelected: (action) => _act(project, action),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: _ProjectAction.rename,
-                          child: Text('名前を変更'),
-                        ),
-                        PopupMenuItem(
-                          value: _ProjectAction.trash,
-                          child: Text('削除'),
-                        ),
-                      ],
-                    ),
-                  ),
+                for (final project in _projects) _buildProjectTile(project),
               ],
             ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _create,
         icon: const Icon(Icons.add),
         label: const Text('プロジェクトを作成'),
+      ),
+    );
+  }
+
+  Widget _buildProjectTile(Directory project) {
+    final folderName = p.basename(project.path);
+    final title = _projectTitles[project.path];
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.auto_stories_outlined),
+      title: Text(title ?? folderName),
+      subtitle: title != null ? Text(folderName) : null,
+      onTap: () => _open(project),
+      trailing: PopupMenuButton<_ProjectAction>(
+        tooltip: 'プロジェクトの操作',
+        onSelected: (action) => _act(project, action),
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: _ProjectAction.rename, child: Text('名前を変更')),
+          PopupMenuItem(value: _ProjectAction.trash, child: Text('削除')),
+        ],
       ),
     );
   }
