@@ -122,6 +122,9 @@ static int is_allowed_remote_url(const char *url, int allow_file_url)
 static int map_network_error(int rc)
 {
     const git_error *err = git_error_last();
+    if (rc == GIT_ENONFASTFORWARD) {
+        return NOVELLOG_SYNC_NON_FAST_FORWARD;
+    }
     if (rc == GIT_ECERTIFICATE) {
         return NOVELLOG_SYNC_CERTIFICATE_FAILED;
     }

@@ -22,7 +22,7 @@ flutter build apk --debug --dart-define=NOVELLOG_GITHUB_CLIENT_ID=YOUR_CLIENT_ID
 
 ## 開発と APK
 
-Flutter 3.50.1、JDK 17、Android SDK と SDK ライセンス承認、Android NDK 27.0.12077973、CMake 3.22.1 が必要です。初回の Android ビルドでは CMake が libgit2 と Mbed TLS を取得し、SHA-256 チェックサムを照合します。
+Flutter 3.50.1、JDK 17、Android SDK と SDK ライセンス承認、Android NDK 28.2.13676358、CMake 3.22.1 が必要です。初回の Android ビルドでは CMake が libgit2 と Mbed TLS を取得し、SHA-256 チェックサムを照合します。
 
 ```sh
 flutter pub get
