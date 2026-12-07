@@ -23,7 +23,7 @@ Phase 2 の Git 実装は、第一候補として libgit2 と Dart FFI を採用
 
 GitHub の認証とアクセス可能なリポジトリの列挙は `GitHubConnection` に集約する。Flutter の `http` で通信し、承認ページは `url_launcher` でシステムブラウザーに開く。Android での資格情報の保管には `flutter_secure_storage` を使う。クライアント ID はビルド設定から受け取り、トークンと有効期限は端末に保持する。期限が近いときは次のリポジトリ一覧取得前に更新する。デバイスフローで取得したトークンの更新にはクライアントシークレットが不要である。 [トークンの更新](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)
 
-リポジトリ一覧は GitHub App のインストールと、各インストールでユーザーに許可されたリポジトリをページ単位で取得する。リポジトリの検証に必要な最小権限から開始し、読み取り試験では Contents の読み取り、将来の Push の試験では Contents の書き込みを使う。 [インストール用 REST API](https://docs.github.com/en/rest/apps/installations)
+リポジトリ一覧は GitHub App のインストールと、各インストールでユーザーに許可されたリポジトリをページ単位で取得する。リポジトリの検証に必要な最小権限から開始し、読み取り試験では Contents の読み取り、Push を含む同期では Contents の書き込みを使う。 [インストール用 REST API](https://docs.github.com/en/rest/apps/installations)
 
 ## Android でのクローン
 
