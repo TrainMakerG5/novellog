@@ -461,7 +461,17 @@ int novellog_sync_fast_forward(
     }
 
     git_oid target_oid;
-    if (git_oid_fromstr(&target_oid, target) < 0 ||
+#ifdef GIT_EXPERIMENTAL_SHA256
+    git_oid_t oid_type = git_repository_oid_type(repo);
+    size_t hex_size = oid_type == GIT_OID_SHA256
+        ? GIT_OID_SHA256_HEXSIZE
+        : GIT_OID_SHA1_HEXSIZE;
+    if (strlen(target) != hex_size ||
+        git_oid_fromstr(&target_oid, target, oid_type) < 0 ||
+#else
+    if (strlen(target) != GIT_OID_SHA1_HEXSIZE ||
+        git_oid_fromstr(&target_oid, target) < 0 ||
+#endif
         git_commit_lookup(&target_commit, repo, &target_oid) < 0) {
         goto done;
     }
