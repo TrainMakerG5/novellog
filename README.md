@@ -12,9 +12,9 @@ Novellog（ノベルログ）は、Git で管理する小説をスマートフ�
 
 ## GitHub 連携の試用
 
-プロジェクト一覧の「GitHub 連携」でアカウントを連携し、GitHub App に許可されたリポジトリを表示します。一覧でリポジトリを選び、ブランチとプロジェクト名を指定すると、クローンした原稿を端末で開けます。以降はオフラインでも編集できます。作品を開いて「変更とコミット」を選ぶと、保存済みの変更を確認して端末内でコミットでき、「GitHub と同期」から Fetch・非強制 Push・fast-forward 同期（競合時は自動マージせず安全停止）を行えます。Android 実機での GitHub 接続・同期検証はこれから実施します。
+プロジェクト一覧の「GitHub 連携」でアカウントを連携し、必要に応じて「GitHub で許可するリポジトリを設定」からアプリをリポジトリへインストールしたうえで、許可されたリポジトリを表示します。一覧でリポジトリを選び、ブランチとプロジェクト名を指定すると、クローンした原稿を端末で開けます。以降はオフラインでも編集できます。作品を開いて「変更とコミット」を選ぶと、保存済みの変更を確認して端末内でコミットでき、「GitHub と同期」から Fetch・非強制 Push・fast-forward 同期（競合時は自動マージせず安全停止）を行えます。Android 実機での GitHub 接続・同期検証はこれから実施します。
 
-試用にはデバイスフローを有効にした GitHub App が必要です。登録したアプリに Contents の読み書き権限（クローン確認のみの場合は読み取り権限）を付け、試験対象のリポジトリにインストールします。設定画面にある公開のクライアント ID を指定してビルドします。GitHub Actions でビルドする場合はリポジトリ変数 `NOVELLOG_GITHUB_CLIENT_ID` に設定します。 [GitHub App の登録方法](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
+試用にはデバイスフローを有効にした GitHub App が必要です。登録したアプリに Contents の読み書き権限（クローン確認のみの場合は読み取り権限）を付け、試験対象のリポジトリにインストールします。設定画面にある公開のクライアント ID（および独自アプリを使う場合はアプリのスラッグ `NOVELLOG_GITHUB_APP_SLUG`）を指定してビルドします。GitHub Actions でビルドする場合はリポジトリ変数 `NOVELLOG_GITHUB_CLIENT_ID` に設定します。 [GitHub App の登録方法](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
 
 ```sh
 flutter build apk --debug --dart-define=NOVELLOG_GITHUB_CLIENT_ID=YOUR_CLIENT_ID

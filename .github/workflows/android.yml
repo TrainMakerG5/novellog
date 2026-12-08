@@ -36,9 +36,10 @@ jobs:
                   cmake -S android/app/src/main/cpp -B build/git-native -DNOVELLOG_NATIVE_TESTS=ON
                   cmake --build build/git-native --parallel
                   ctest --test-dir build/git-native --output-on-failure
-            - run: flutter build apk --debug --dart-define="NOVELLOG_GITHUB_CLIENT_ID=$NOVELLOG_GITHUB_CLIENT_ID"
+            - run: flutter build apk --debug --dart-define="NOVELLOG_GITHUB_CLIENT_ID=$NOVELLOG_GITHUB_CLIENT_ID" --dart-define="NOVELLOG_GITHUB_APP_SLUG=$NOVELLOG_GITHUB_APP_SLUG"
               env:
                   NOVELLOG_GITHUB_CLIENT_ID: ${{ vars.NOVELLOG_GITHUB_CLIENT_ID }}
+                  NOVELLOG_GITHUB_APP_SLUG: ${{ vars.NOVELLOG_GITHUB_APP_SLUG || 'novellog-android' }}
             - id: apk
               run: |
                   name="Novellog-debug-${GITHUB_SHA::7}"

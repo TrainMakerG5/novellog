@@ -67,6 +67,19 @@ class GitHubConnection {
 
   /// GitHub デバイスフローの認証ページ URL です。
   static final devicePage = Uri.https('github.com', '/login/device');
+  static final _appSlugPattern = RegExp(
+    r'^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$',
+  );
+
+  /// 指定された GitHub App のスラッグからインストール設定ページの URL を生成します。
+  ///
+  /// スラッグが空または不正な文字を含む場合は `null` を返します。
+  static Uri? installationPage(String slug) {
+    final trimmed = slug.trim();
+    if (!_appSlugPattern.hasMatch(trimmed)) return null;
+    return Uri.https('github.com', '/apps/$trimmed/installations/new');
+  }
+
   static const _grant = 'urn:ietf:params:oauth:grant-type:device_code';
   static const _pageSize = 100;
 

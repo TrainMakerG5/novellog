@@ -267,6 +267,21 @@ void main() {
       ),
     );
   });
+
+  test('GitHub App スラッグから安全なインストール URL のみを生成する', () {
+    expect(
+      GitHubConnection.installationPage('novellog-android').toString(),
+      'https://github.com/apps/novellog-android/installations/new',
+    );
+    expect(
+      GitHubConnection.installationPage(' novellog-android ').toString(),
+      'https://github.com/apps/novellog-android/installations/new',
+    );
+    expect(GitHubConnection.installationPage(''), isNull);
+    expect(GitHubConnection.installationPage('../evil'), isNull);
+    expect(GitHubConnection.installationPage('novellog/extra'), isNull);
+    expect(GitHubConnection.installationPage('-invalid'), isNull);
+  });
 }
 
 class _RecordingCloner implements GitCloner {

@@ -12,9 +12,17 @@ import 'dialogs.dart';
 
 /// GitHub との連携状態の確認やリポジトリのクローンを行う画面です。
 class GitHubPage extends StatefulWidget {
-  const GitHubPage({super.key, required this.library});
+  const GitHubPage({
+    super.key,
+    required this.library,
+    this.appSlug = const String.fromEnvironment(
+      'NOVELLOG_GITHUB_APP_SLUG',
+      defaultValue: 'novellog-android',
+    ),
+  });
 
   final LocalLibrary library;
+  final String appSlug;
 
   @override
   State<GitHubPage> createState() => _GitHubPageState();
@@ -100,6 +108,24 @@ class _GitHubPageState extends State<GitHubPage> {
         const SnackBar(
           content: Text('ブラウザーで github.com/login/device を開いてください。'),
         ),
+      );
+    }
+  }
+
+  Uri? get _installPage => GitHubConnection.installationPage(widget.appSlug);
+
+  Future<void> _openInstallPage() async {
+    final uri = _installPage;
+    if (uri == null) return;
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (opened) return;
+    } on PlatformException {
+      // ブラウザーが利用できない場合は手動で開く URL を案内します。
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('ブラウザーで ${uri.host}${uri.path} を開いてください。')),
       );
     }
   }
@@ -246,6 +272,14 @@ class _GitHubPageState extends State<GitHubPage> {
                 onPressed: _busy ? null : _loadRepositories,
                 child: Text(repositories == null ? 'リポジトリを表示' : '一覧を更新'),
               ),
+              if (_installPage != null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _openInstallPage,
+                  icon: const Icon(Icons.open_in_new),
+                  label: const Text('GitHub で許可するリポジトリを設定'),
+                ),
+              ],
               TextButton(
                 onPressed: _busy ? null : _disconnect,
                 child: const Text('この端末の連携情報を削除'),
@@ -270,8 +304,10 @@ class _GitHubPageState extends State<GitHubPage> {
                 ),
               ),
             if (repositories != null && repositories.isEmpty)
-              const Text(
-                '表示できるリポジトリがありません。GitHub App のインストール先とアクセス権を確認してください。',
+              Text(
+                _installPage != null
+                    ? '表示できるリポジトリがありません。「GitHub で許可するリポジトリを設定」から小説用リポジトリを許可したあと、「一覧を更新」を押してください。'
+                    : '表示できるリポジトリがありません。GitHub App のインストール先とアクセス権を確認してください。',
               ),
             if (repositories != null)
               for (final repository in repositories)
