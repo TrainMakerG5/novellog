@@ -1,0 +1,5 @@
+{
+    "dart.flutterRunAdditionalArgs": [
+        "--dart-define=NOVELLOG_GITHUB_CLIENT_ID=Iv23lisGISCRnScJPVxs"
+    ]
+}

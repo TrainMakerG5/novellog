@@ -1,0 +1,32 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Novellog (Debug)",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "debug",
+            "args": [
+                "--dart-define=NOVELLOG_GITHUB_CLIENT_ID=Iv23lisGISCRnScJPVxs"
+            ]
+        },
+        {
+            "name": "Novellog (Profile)",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile",
+            "args": [
+                "--dart-define=NOVELLOG_GITHUB_CLIENT_ID=Iv23lisGISCRnScJPVxs"
+            ]
+        },
+        {
+            "name": "Novellog (Release)",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release",
+            "args": [
+                "--dart-define=NOVELLOG_GITHUB_CLIENT_ID=Iv23lisGISCRnScJPVxs"
+            ]
+        }
+    ]
+}
