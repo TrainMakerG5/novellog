@@ -27,20 +27,46 @@ class FileList extends StatefulWidget {
     required this.library,
     required this.project,
     required this.directory,
+    this.embedded = false,
+    this.onOpenDraft,
+    this.onEntityMovedOrRenamed,
+    this.onEntityTrashed,
+    this.onFilesChanged,
+    this.beforeFileMutation,
   });
 
   final LocalLibrary library;
   final Directory project;
   final Directory directory;
+  final bool embedded;
+  final void Function(File file)? onOpenDraft;
+  final void Function(
+    FileSystemEntity oldEntity,
+    FileSystemEntity newEntity,
+    bool isDirectory,
+  )?
+  onEntityMovedOrRenamed;
+  final void Function(FileSystemEntity trashed, bool isDirectory)?
+  onEntityTrashed;
+  final VoidCallback? onFilesChanged;
+  final bool Function()? beforeFileMutation;
 
   @override
-  State<FileList> createState() => _FileListState();
+  FileListState createState() => FileListState();
 }
 
-class _FileListState extends State<FileList> {
+class FileListState extends State<FileList> {
   List<FileSystemEntity> _entries = const [];
   Map<String, DirectoryRole> _rootRoles = const {};
   bool _hasGit = false;
+  late Directory _directory = widget.directory;
+  late bool _workView =
+      widget.embedded && p.equals(widget.directory.path, widget.project.path);
+  Directory get _manuscriptDirectory =>
+      ProjectConfig.loadSafe(
+        widget.project,
+      ).resolveDirectories(widget.project)[DirectoryRole.manuscripts] ??
+      widget.project;
   String? _loadError;
 
   @override
@@ -51,23 +77,28 @@ class _FileListState extends State<FileList> {
 
   void _cleanupAndReload() {
     try {
-      widget.library.cleanupStaleStaging(widget.directory);
+      widget.library.cleanupStaleStaging(_directory);
     } on LibraryException {
       // 読み込み側でエラーを表示するため、ここでは中断しません。
     } on FileSystemException {
       // 一時ディレクトリの掃除失敗では一覧表示を妨げません。
     }
-    _reload();
+    reload();
   }
 
-  void _reload() {
+  void reload() {
+    if (widget.embedded && !_directory.existsSync()) {
+      _directory = widget.project;
+    }
     final hasGit = widget.library.hasGitDirectory(widget.project);
     final atProjectRoot = p.equals(
-      p.normalize(widget.directory.absolute.path),
+      p.normalize(_directory.absolute.path),
       p.normalize(widget.project.absolute.path),
     );
     try {
-      final loaded = widget.library.entries(widget.directory);
+      final loaded = _workView
+          ? _collectManuscriptFiles(widget.library, widget.project)
+          : widget.library.entries(_directory);
       final rootRoles = atProjectRoot
           ? ProjectConfig.loadSafe(
               widget.project,
@@ -96,11 +127,14 @@ class _FileListState extends State<FileList> {
     }
   }
 
+  Future<void> createDraft() => _create(folder: false);
+
   Future<void> _create({required bool folder}) async {
+    final target = !folder && _workView ? _manuscriptDirectory : _directory;
     var initial = '';
     if (!folder) {
       try {
-        initial = widget.library.suggestDraftName(widget.directory);
+        initial = widget.library.suggestDraftName(target);
       } on LibraryException {
         initial = '無題.txt';
       } on FileSystemException {
@@ -121,18 +155,30 @@ class _FileListState extends State<FileList> {
     await showStorageError(context, () async {
       try {
         if (folder) {
-          widget.library.createFolder(widget.directory, name);
+          widget.library.createFolder(target, name);
+          widget.onFilesChanged?.call();
         } else {
-          final file = widget.library.createDraft(widget.directory, name);
+          final file = widget.library.createDraft(target, name);
+          widget.onFilesChanged?.call();
           await _open(file);
         }
       } finally {
-        if (mounted) _reload();
+        if (mounted) reload();
       }
     });
   }
 
   Future<void> _open(FileSystemEntity entry) async {
+    if (widget.embedded) {
+      if (entry is Directory) {
+        _directory = entry;
+        _workView = false;
+        reload();
+      } else {
+        widget.onOpenDraft?.call(entry as File);
+      }
+      return;
+    }
     await showStorageError(context, () async {
       final Widget page;
       if (entry is Directory) {
@@ -163,7 +209,7 @@ class _FileListState extends State<FileList> {
       await Navigator.of(
         context,
       ).push<void>(MaterialPageRoute(builder: (_) => page));
-      if (mounted) _reload();
+      if (mounted) reload();
     });
   }
 
@@ -183,8 +229,14 @@ class _FileListState extends State<FileList> {
               requireDraftExtension: !isDirectory,
             ),
           );
-          if (newName != null && mounted) {
-            widget.library.rename(entry, newName);
+          if (newName != null &&
+              mounted &&
+              (widget.beforeFileMutation?.call() ?? true)) {
+            _notifyMove(
+              entry,
+              widget.library.rename(entry, newName),
+              isDirectory,
+            );
           }
         case _FileAction.move:
           final target = await showDialog<Directory>(
@@ -195,8 +247,10 @@ class _FileListState extends State<FileList> {
               source: entry,
             ),
           );
-          if (target != null && mounted) {
-            widget.library.move(entry, target);
+          if (target != null &&
+              mounted &&
+              (widget.beforeFileMutation?.call() ?? true)) {
+            _notifyMove(entry, widget.library.move(entry, target), isDirectory);
           }
         case _FileAction.trash:
           final confirmed = await confirmAction(
@@ -207,12 +261,30 @@ class _FileListState extends State<FileList> {
                 : '「$name」を端末内のごみ箱に移します。',
             confirmLabel: '削除',
           );
-          if (confirmed && mounted) {
+          if (confirmed &&
+              mounted &&
+              (widget.beforeFileMutation?.call() ?? true)) {
             widget.library.trash(entry);
+            widget.onEntityTrashed?.call(entry, isDirectory);
+            widget.onFilesChanged?.call();
           }
       }
-      if (mounted) _reload();
+      if (mounted) reload();
     });
+  }
+
+  void _notifyMove(
+    FileSystemEntity oldEntry,
+    FileSystemEntity newEntry,
+    bool isDirectory,
+  ) {
+    if (p.equals(oldEntry.path, newEntry.path)) return;
+    try {
+      widget.onEntityMovedOrRenamed?.call(oldEntry, newEntry, isDirectory);
+    } finally {
+      widget.onFilesChanged?.call();
+      reload();
+    }
   }
 
   String _resolveProjectTitle() {
@@ -221,78 +293,6 @@ class _FileListState extends State<FileList> {
         ? title
         : p.basename(widget.project.path);
   }
-
-  List<ExportChapter> _collectExportChapters() {
-    final root = Directory(p.normalize(widget.project.absolute.path));
-    final config = ProjectConfig.loadSafe(root);
-    final resolved = config.resolveDirectories(root);
-    final manuscriptsDir = resolved[DirectoryRole.manuscripts];
-    final scanRoot = manuscriptsDir ?? root;
-    final excludedDirs = <String>{
-      for (final entry in resolved.entries)
-        if (entry.key != DirectoryRole.manuscripts)
-          p.normalize(entry.value.absolute.path),
-    };
-
-    final files = <File>[];
-    void walk(Directory directory) {
-      final normalizedDir = p.normalize(directory.absolute.path);
-      if (excludedDirs.contains(normalizedDir)) return;
-      final List<FileSystemEntity> entries;
-      try {
-        if (FileSystemEntity.typeSync(normalizedDir, followLinks: false) !=
-            FileSystemEntityType.directory) {
-          return;
-        }
-        entries = Directory(normalizedDir).listSync(followLinks: false)
-          ..sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
-      } on FileSystemException {
-        return;
-      }
-
-      for (final entry in entries) {
-        final name = p.basename(entry.path);
-        if (name.startsWith('.')) continue;
-        final FileSystemEntityType type;
-        try {
-          type = FileSystemEntity.typeSync(entry.path, followLinks: false);
-        } on FileSystemException {
-          continue;
-        }
-        if (type == FileSystemEntityType.directory) {
-          walk(Directory(entry.path));
-        } else if (type == FileSystemEntityType.file && _isDraftFile(name)) {
-          files.add(File(entry.path));
-        }
-      }
-    }
-
-    walk(scanRoot);
-
-    final chapters = <ExportChapter>[];
-    for (final file in files) {
-      try {
-        final draft = widget.library.read(file);
-        chapters.add(
-          ExportChapter(
-            title: p.basenameWithoutExtension(file.path),
-            content: draft.text,
-          ),
-        );
-      } on LibraryException {
-        // 読み込めないファイルはスキップして他の章の出力を継続します。
-      } on FileSystemException {
-        // 読み込み失敗時はスキップして他の章の出力を継続します。
-      }
-    }
-    return chapters;
-  }
-
-  static bool _isDraftFile(String name) => const {
-    '.txt',
-    '.md',
-    '.markdown',
-  }.contains(p.extension(name).toLowerCase());
 
   Future<void> _openWordCountChart() async {
     await Navigator.of(context).push<void>(
@@ -304,7 +304,7 @@ class _FileListState extends State<FileList> {
         ),
       ),
     );
-    if (mounted) _reload();
+    if (mounted) reload();
   }
 
   Future<void> _openCharacterGraph() async {
@@ -317,29 +317,19 @@ class _FileListState extends State<FileList> {
         ),
       ),
     );
-    if (mounted) _reload();
+    if (mounted) reload();
   }
 
   Future<void> _openExport() async {
-    final chapters = _collectExportChapters();
-    final exportDir = Directory(
-      p.join(
-        widget.library.root.path,
-        'exports',
-        p.basename(widget.project.path),
-      ),
+    final page = buildProjectExportPage(
+      widget.library,
+      widget.project,
+      _resolveProjectTitle(),
     );
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => ExportPage(
-          title: _resolveProjectTitle(),
-          chapters: chapters,
-          targetDirectory: exportDir,
-          validateFileName: (name) => widget.library.validateEntryName(name),
-        ),
-      ),
-    );
-    if (mounted) _reload();
+    await Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute(builder: (_) => page));
+    if (mounted) reload();
   }
 
   Future<void> _openProjectSettings() async {
@@ -351,11 +341,12 @@ class _FileListState extends State<FileList> {
         ),
       ),
     );
-    if (mounted) _reload();
+    if (mounted) reload();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.embedded) return _buildEmbedded();
     return Scaffold(
       appBar: AppBar(
         title: Text(p.basename(widget.directory.path)),
@@ -371,7 +362,7 @@ class _FileListState extends State<FileList> {
                   ),
                 ),
               );
-              if (mounted) _reload();
+              if (mounted) reload();
             },
             icon: const Icon(Icons.search),
           ),
@@ -387,7 +378,7 @@ class _FileListState extends State<FileList> {
                     ),
                   ),
                 );
-                if (mounted) _reload();
+                if (mounted) reload();
               },
               icon: const Icon(Icons.history),
             ),
@@ -455,69 +446,7 @@ class _FileListState extends State<FileList> {
           ),
         ],
       ),
-      body: _loadError != null
-          ? StorageErrorView(message: _loadError!, onRetry: _reload)
-          : _entries.isEmpty
-          ? const Center(child: Text('ファイルやフォルダを作成できます。'))
-          : ListView.builder(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 96),
-              itemCount: _entries.length,
-              itemBuilder: (_, index) {
-                final entry = _entries[index];
-                final name = p.basename(entry.path);
-                final role = entry is Directory ? _rootRoles[name] : null;
-                final colorScheme = Theme.of(context).colorScheme;
-                final textTheme = Theme.of(context).textTheme;
-                return ListTile(
-                  leading: Icon(
-                    entry is Directory
-                        ? Icons.folder_outlined
-                        : Icons.description_outlined,
-                  ),
-                  title: Text(name),
-                  subtitle: role != null
-                      ? Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colorScheme.secondaryContainer,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                role.label,
-                                style: textTheme.labelSmall?.copyWith(
-                                  color: colorScheme.onSecondaryContainer,
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
-                      : null,
-                  onTap: () => _open(entry),
-                  trailing: PopupMenuButton<_FileAction>(
-                    tooltip: '項目の操作',
-                    onSelected: (action) => _act(entry, action),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: _FileAction.rename,
-                        child: Text('名前を変更'),
-                      ),
-                      PopupMenuItem(value: _FileAction.move, child: Text('移動')),
-                      PopupMenuItem(
-                        value: _FileAction.trash,
-                        child: Text('削除'),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
+      body: _buildEntries(),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _create(folder: false),
         icon: const Icon(Icons.note_add_outlined),
@@ -525,4 +454,205 @@ class _FileListState extends State<FileList> {
       ),
     );
   }
+
+  Widget _buildEntries() => _loadError != null
+      ? StorageErrorView(message: _loadError!, onRetry: reload)
+      : _entries.isEmpty
+      ? const Center(child: Text('ファイルやフォルダを作成できます。'))
+      : ListView.builder(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 96),
+          itemCount: _entries.length,
+          itemBuilder: (_, index) {
+            final entry = _entries[index];
+            final name = p.basename(entry.path);
+            final role = entry is Directory ? _rootRoles[name] : null;
+            final colorScheme = Theme.of(context).colorScheme;
+            final textTheme = Theme.of(context).textTheme;
+            return ListTile(
+              leading: Icon(
+                entry is Directory
+                    ? Icons.folder_outlined
+                    : Icons.description_outlined,
+              ),
+              title: Text(_workView ? p.basenameWithoutExtension(name) : name),
+              subtitle: role != null
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colorScheme.secondaryContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            role.label,
+                            style: textTheme.labelSmall?.copyWith(
+                              color: colorScheme.onSecondaryContainer,
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  : _workView
+                  ? Text(p.relative(entry.path, from: widget.project.path))
+                  : null,
+              onTap: () => _open(entry),
+              trailing: PopupMenuButton<_FileAction>(
+                tooltip: '項目の操作',
+                onSelected: (action) => _act(entry, action),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: _FileAction.rename,
+                    child: Text('名前を変更'),
+                  ),
+                  PopupMenuItem(value: _FileAction.move, child: Text('移動')),
+                  PopupMenuItem(value: _FileAction.trash, child: Text('削除')),
+                ],
+              ),
+            );
+          },
+        );
+
+  Widget _buildEmbedded() {
+    final segments = p.equals(_directory.path, widget.project.path)
+        ? const <String>[]
+        : p.split(p.relative(_directory.path, from: widget.project.path));
+    return Scaffold(
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ChoiceChip(
+                  label: const Text('作品ビュー'),
+                  selected: _workView,
+                  onSelected: (_) {
+                    _workView = true;
+                    reload();
+                  },
+                ),
+                ChoiceChip(
+                  label: const Text('フォルダ構造'),
+                  selected: !_workView,
+                  onSelected: (_) {
+                    _workView = false;
+                    reload();
+                  },
+                ),
+                if (!_workView)
+                  IconButton(
+                    tooltip: 'フォルダを作成',
+                    onPressed: () => _create(folder: true),
+                    icon: const Icon(Icons.create_new_folder_outlined),
+                  ),
+              ],
+            ),
+          ),
+          if (!_workView)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  for (var depth = 0; depth <= segments.length; depth++) ...[
+                    if (depth > 0) const Icon(Icons.chevron_right, size: 18),
+                    TextButton(
+                      onPressed: () => _open(
+                        Directory(
+                          p.joinAll([
+                            widget.project.path,
+                            ...segments.take(depth),
+                          ]),
+                        ),
+                      ),
+                      child: Text(depth == 0 ? '作品ルート' : segments[depth - 1]),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          Expanded(child: _buildEntries()),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: createDraft,
+        icon: const Icon(Icons.note_add_outlined),
+        label: const Text('ファイルを作成'),
+      ),
+    );
+  }
 }
+
+/// 役割設定を反映して、作品ビューおよび投稿出力用の原稿を列挙します。
+List<File> _collectManuscriptFiles(LocalLibrary library, Directory project) {
+  final resolved = ProjectConfig.loadSafe(project).resolveDirectories(project);
+  final excluded = resolved.entries
+      .where((entry) => entry.key != DirectoryRole.manuscripts)
+      .map((entry) => entry.value.path);
+  final files = <File>[];
+  void walk(Directory directory) {
+    if (excluded.any((path) => p.equals(path, directory.path))) return;
+    final entries = library.entries(directory)
+      ..sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
+    for (final entry in entries) {
+      if (entry is File) {
+        files.add(entry);
+        continue;
+      }
+      try {
+        walk(entry as Directory);
+      } on LibraryException {
+        // 読み取れないサブフォルダは飛ばします。
+      } on FileSystemException {
+        // 読み取れないサブフォルダは飛ばします。
+      }
+    }
+  }
+
+  walk(resolved[DirectoryRole.manuscripts] ?? project);
+  return files;
+}
+
+List<ExportChapter> _collectExportChapters(
+  LocalLibrary library,
+  Directory project,
+) {
+  final chapters = <ExportChapter>[];
+  for (final file in _collectManuscriptFiles(library, project)) {
+    try {
+      chapters.add(
+        ExportChapter(
+          title: p.basenameWithoutExtension(file.path),
+          content: library.read(file).text,
+        ),
+      );
+    } on LibraryException {
+      // 読み込めないファイルは飛ばします。
+    } on FileSystemException {
+      // 読み込めないファイルは飛ばします。
+    }
+  }
+  return chapters;
+}
+
+ExportPage buildProjectExportPage(
+  LocalLibrary library,
+  Directory project,
+  String title,
+) => ExportPage(
+  title: title,
+  chapters: _collectExportChapters(library, project),
+  targetDirectory: Directory(
+    p.join(library.root.path, 'exports', p.basename(project.path)),
+  ),
+  validateFileName: (name) => library.validateEntryName(name),
+);

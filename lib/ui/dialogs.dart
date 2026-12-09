@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../design/novellog_components.dart';
+import '../design/novellog_tokens.dart';
 import '../local_library.dart';
 
 /// 名前を入力するダイアログを表示します。
@@ -192,6 +194,7 @@ class _MoveFolderDialogState extends State<MoveFolderDialog> {
   @override
   Widget build(BuildContext context) {
     final atRoot = p.equals(_directory.path, widget.project.path);
+    final tokens = NovellogTokens.of(context);
     return AlertDialog(
       title: const Text('移動先のフォルダ'),
       content: SizedBox(
@@ -205,7 +208,9 @@ class _MoveFolderDialogState extends State<MoveFolderDialog> {
                 _currentLocationLabel(),
                 style: Theme.of(context).textTheme.titleSmall,
               ),
-              const SizedBox(height: 8),
+              SizedBox(height: tokens.spacing.sm),
+              Divider(height: 1, color: tokens.hairlineBorder),
+              SizedBox(height: tokens.spacing.xs),
               if (!atRoot)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -215,8 +220,8 @@ class _MoveFolderDialogState extends State<MoveFolderDialog> {
                 ),
               if (_loadError != null)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(_loadError!),
+                  padding: EdgeInsets.symmetric(vertical: tokens.spacing.sm),
+                  child: NovellogErrorBanner(message: _loadError!),
                 )
               else ...[
                 for (final folder in _folders)
@@ -260,19 +265,12 @@ class StorageErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline, size: 40),
-            const SizedBox(height: 12),
-            Text(message, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            FilledButton.tonal(onPressed: onRetry, child: const Text('再読み込み')),
-          ],
-        ),
+    return NovellogEmptyState(
+      icon: Icons.error_outline,
+      title: message,
+      action: FilledButton.tonal(
+        onPressed: onRetry,
+        child: const Text('再読み込み'),
       ),
     );
   }

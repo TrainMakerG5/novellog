@@ -132,6 +132,7 @@ class LocalLibrary {
 
   static const String _stagingPrefix = '.novellog-save-';
   static const String _importPrefix = '.novellog-import-';
+  static const String _appSettingsKey = 'appSettings';
 
   static final RegExp _invalidNameChars = RegExp(r'[<>:"/\\|?*\x00-\x1f]');
 
@@ -168,9 +169,42 @@ class LocalLibrary {
     return value is String ? value : null;
   }
 
-  /// テーマ名を永続化します。
+  /// テーマ名を永続化します。構造化設定が存在する場合は themeMode も同期します。
   void setTheme(String name) {
-    _writePreferences({..._readPreferences(), 'theme': name});
+    final prefs = _readPreferences();
+    final next = <String, dynamic>{...prefs, 'theme': name};
+    final rawAppSettings = prefs[_appSettingsKey];
+    if (rawAppSettings is Map) {
+      final updatedSettings = <String, dynamic>{
+        for (final entry in rawAppSettings.entries)
+          if (entry.key is String) entry.key as String: entry.value,
+      };
+      updatedSettings['themeMode'] = name;
+      next[_appSettingsKey] = updatedSettings;
+    }
+    _writePreferences(next);
+  }
+
+  /// 構造化されたアプリ設定を読み込みます。未設定または破損時は空マップを返します。
+  Map<String, dynamic> readAppSettings() {
+    final raw = _readPreferences()[_appSettingsKey];
+    if (raw is! Map) return {};
+    return {
+      for (final entry in raw.entries)
+        if (entry.key is String) entry.key as String: entry.value,
+    };
+  }
+
+  /// 構造化されたアプリ設定を永続化し、`themeMode` 変更時は既存の `theme` も同期します。
+  void writeAppSettings(Map<String, dynamic> settings) {
+    final prefs = _readPreferences();
+    final sanitized = Map<String, dynamic>.from(settings);
+    final next = <String, dynamic>{...prefs, _appSettingsKey: sanitized};
+    final themeMode = sanitized['themeMode'];
+    if (themeMode is String && themeMode.isNotEmpty) {
+      next['theme'] = themeMode;
+    }
+    _writePreferences(next);
   }
 
   /// 保存されている Git コミット作成者情報を取得します。
@@ -417,17 +451,17 @@ class LocalLibrary {
   }
 
   /// プロジェクト内のファイルまたはフォルダの名前を変更します。
-  void rename(FileSystemEntity entry, String name) {
+  FileSystemEntity rename(FileSystemEntity entry, String name) {
     _checkEntry(entry);
-    if (p.basename(entry.path) == name) return;
+    if (p.basename(entry.path) == name) return entry;
     if (entry is File && !_isDraft(name)) {
       throw const LibraryException('拡張子は .txt、.md、.markdown のいずれかを指定してください。');
     }
-    entry.renameSync(_available(entry.parent, name));
+    return entry.renameSync(_available(entry.parent, name));
   }
 
   /// プロジェクト内のファイルまたはフォルダを同じプロジェクト内の別フォルダへ移動します。
-  void move(FileSystemEntity entry, Directory destination) {
+  FileSystemEntity move(FileSystemEntity entry, Directory destination) {
     _checkEntry(entry);
     _check(destination, FileSystemEntityType.directory);
     final base = p.normalize(_projects.absolute.path);
@@ -440,8 +474,8 @@ class LocalLibrary {
     if (source == target || p.isWithin(source, target)) {
       throw const LibraryException('自身のフォルダ内には移動できません。');
     }
-    if (p.dirname(source) == target) return;
-    entry.renameSync(_available(destination, p.basename(source)));
+    if (p.dirname(source) == target) return entry;
+    return entry.renameSync(_available(destination, p.basename(source)));
   }
 
   /// プロジェクト内のファイルまたはフォルダをごみ箱へ退避します。

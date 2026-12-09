@@ -11,6 +11,13 @@ Flutter と Dart で Android アプリを構築し、Material 3（`material_ui` 
 
 作品はアプリ専用のデータ領域内のディレクトリで管理する。アプリ設定、最近開いた一覧、ごみ箱メタデータに加え、文字数推移ログ（`word_count_log.json`）やカスタム人物関係（`character_relations.json`）も作品ディレクトリの外にある `LocalLibrary.root` 配下へ JSON で保存し、リポジトリ内容と端末固有メタデータを分離する。SQLite はさらなる索引が必要になった時点で再検討する。
 
+## 外観、作品セッション、相関図
+
+- **外観設定（`lib/design/`）**では `AppPreferencesController` が `preferences.json` を永続化し、`NovellogTheme` と `NovellogTokens` が 5 テーマ、明暗と密度に応じた配色・余白・タイポグラフィを供給する。Android 12 以降のアクセント色を MethodChannel `novellog/system_theme` から取得する。本文の組版設定は `DraftEditor` とプレビューに渡す。
+- **作品画面（`ProjectWorkspacePage`）**は `IndexedStack` で 4 タブを保持し、画面幅・キーボード・集中モードに応じてナビゲーションを切り替える。`WorkspaceSession` が開いている原稿と再開位置の永続化、ファイル操作後のパス追従、同期後の再読み込みを担う。`DraftEditorHandle` を使い、原稿の変更時や履歴・資料へ切り替える前に IME 変換を確認し、原稿と相関図の待機中の保存を完了させる。
+- **相関図（`lib/graph/`）**では `GraphRepository` が `.novellog/graphs/<id>.graph.json` と `<id>.layout.json` の境界検証・原子的書き込み・資料リンク更新・旧データの取り込みを担う。ノード、エッジ、座標キーは ID 順に正規化する。`GraphEditorController` が編集・フィルタ・自動保存・Undo/Redo を、`GraphLayoutEngine` が力学／同心円の配置を、`RelationshipGraphView` が `CustomPainter` とタッチ操作を担当する。原稿・検索・文字数の走査では隠しディレクトリを除外し、Git では相関図 JSON を作業ツリーの一部として扱う。
+- **同期容量（`lib/github/git_transfer_size.dart`）**ではローカル変更ファイルと同期時の差分から容量を計測し、Git 履歴 UI で集計・表示する。fast-forward 完了時は Git 履歴画面が作品セッションへ通知する。
+
 ## Git と認証
 
 Git 実装は、第一候補として libgit2 と Dart/Kotlin JNI ブリッジを採用している。C 実装を Android と将来の Windows・iOS で共有でき、HTTPS の資格情報をコールバックで渡せる点が利点である。ライセンスは GPLv2 とリンク例外が適用される。Android NDK で ABI ごとにビルドし、TLS 証明書検証、成果物のライセンス表示、ライブラリ更新を管理する。将来の Windows・iOS 対応および Android 実機での GitHub 実接続同期は今後の検証課題である。[libgit2](https://libgit2.org/) · [資格情報 API](https://libgit2.org/docs/reference/main/credential/index.html)

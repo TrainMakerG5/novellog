@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../analytics/character_graph.dart';
+import '../design/novellog_components.dart';
+import '../design/novellog_tokens.dart';
 import '../local_library.dart';
 import '../project/project_config.dart';
 import 'dialogs.dart';
@@ -259,6 +261,7 @@ class _CharacterGraphPageState extends State<CharacterGraphPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = NovellogTokens.of(context);
     final title = _resolvedTitle;
     return Scaffold(
       appBar: AppBar(
@@ -293,44 +296,48 @@ class _CharacterGraphPageState extends State<CharacterGraphPage> {
             )
           : Column(
               children: [
-                _GraphSummaryBar(data: _data, scheme: scheme),
+                _GraphSummaryBar(data: _data, tokens: tokens),
                 Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final width = constraints.hasBoundedWidth
-                          ? math.max(constraints.maxWidth, 320.0)
-                          : 600.0;
-                      final height = constraints.hasBoundedHeight
-                          ? math.max(constraints.maxHeight, 320.0)
-                          : 480.0;
-                      final canvasSize = Size(width, height);
-                      return InteractiveViewer(
-                        transformationController: _transformController,
-                        minScale: 0.5,
-                        maxScale: 3.5,
-                        boundaryMargin: const EdgeInsets.all(160),
-                        child: SizedBox(
-                          width: canvasSize.width,
-                          height: canvasSize.height,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTapUp: (details) => _handleCanvasTap(
-                              details.localPosition,
-                              canvasSize,
-                            ),
-                            child: CustomPaint(
-                              size: canvasSize,
-                              painter: _CharacterGraphPainter(
-                                data: _data,
-                                selectedCharacterId: _selectedCharacterId,
-                                colorScheme: scheme,
-                                textTheme: Theme.of(context).textTheme,
+                  child: ColoredBox(
+                    color: tokens.editorCanvas,
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final width = constraints.hasBoundedWidth
+                            ? math.max(constraints.maxWidth, 320.0)
+                            : 600.0;
+                        final height = constraints.hasBoundedHeight
+                            ? math.max(constraints.maxHeight, 320.0)
+                            : 480.0;
+                        final canvasSize = Size(width, height);
+                        return InteractiveViewer(
+                          transformationController: _transformController,
+                          minScale: 0.5,
+                          maxScale: 3.5,
+                          boundaryMargin: const EdgeInsets.all(160),
+                          child: SizedBox(
+                            width: canvasSize.width,
+                            height: canvasSize.height,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTapUp: (details) => _handleCanvasTap(
+                                details.localPosition,
+                                canvasSize,
+                              ),
+                              child: CustomPaint(
+                                size: canvasSize,
+                                painter: _CharacterGraphPainter(
+                                  data: _data,
+                                  selectedCharacterId: _selectedCharacterId,
+                                  colorScheme: scheme,
+                                  tokens: tokens,
+                                  textTheme: Theme.of(context).textTheme,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
                 ),
               ],
@@ -340,18 +347,33 @@ class _CharacterGraphPageState extends State<CharacterGraphPage> {
 }
 
 class _GraphSummaryBar extends StatelessWidget {
-  const _GraphSummaryBar({required this.data, required this.scheme});
+  const _GraphSummaryBar({required this.data, required this.tokens});
 
   final CharacterGraphData data;
-  final ColorScheme scheme;
+  final NovellogTokens tokens;
 
   @override
   Widget build(BuildContext context) {
     final textStyle = Theme.of(context).textTheme.bodySmall;
-    return Material(
-      color: scheme.surfaceContainerLow,
+    final coOccurColor = tokens
+        .graphColor(NovellogGraphPaletteKey.indigo)
+        .foreground;
+    final customColor = tokens
+        .graphColor(NovellogGraphPaletteKey.crimson)
+        .foreground;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.subtleSurface,
+        border: Border(
+          bottom: BorderSide(color: tokens.hairlineBorder, width: 1),
+        ),
+      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: EdgeInsets.symmetric(
+          horizontal: tokens.spacing.lg,
+          vertical: tokens.spacing.sm + 2,
+        ),
         child: Row(
           children: [
             Expanded(
@@ -361,9 +383,9 @@ class _GraphSummaryBar extends StatelessWidget {
                 style: textStyle,
               ),
             ),
-            _LegendDot(color: scheme.primary, label: '共起'),
+            _LegendDot(color: coOccurColor, label: '共起'),
             const SizedBox(width: 12),
-            _LegendDot(color: scheme.tertiary, label: 'カスタム'),
+            _LegendDot(color: customColor, label: 'カスタム'),
           ],
         ),
       ),
@@ -449,26 +471,16 @@ class _EmptyCharacterGuide extends StatelessWidget {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
-              Card(
-                elevation: 0,
-                color: scheme.surfaceContainerLow,
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('人物ファイルの書き方例', style: textTheme.labelLarge),
-                      const SizedBox(height: 6),
-                      Text(
-                        '# 朝霧 蓮\n'
-                        '別名: 蓮、あさぎり\n'
-                        '主人公。古書店で働く青年。',
-                        style: textTheme.bodySmall?.copyWith(
-                          fontFamily: 'monospace',
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+              NovellogSectionCard(
+                title: '人物ファイルの書き方例',
+                backgroundColor: NovellogTokens.of(context).subtleSurface,
+                child: Text(
+                  '# 朝霧 蓮\n'
+                  '別名: 蓮、あさぎり\n'
+                  '主人公。古書店で働く青年。',
+                  style: textTheme.bodySmall?.copyWith(
+                    fontFamily: 'monospace',
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -491,12 +503,14 @@ class _CharacterGraphPainter extends CustomPainter {
     required this.data,
     required this.selectedCharacterId,
     required this.colorScheme,
+    required this.tokens,
     required this.textTheme,
   });
 
   final CharacterGraphData data;
   final String? selectedCharacterId;
   final ColorScheme colorScheme;
+  final NovellogTokens tokens;
   final TextTheme textTheme;
 
   static const double _canvasPadding = 56.0;
@@ -613,9 +627,10 @@ class _CharacterGraphPainter extends CustomPainter {
   }) {
     final isHighlighted =
         selectedCharacterId != null && edge.connects(selectedCharacterId!);
-    final baseColor = edge.isCustom
-        ? colorScheme.tertiary
-        : colorScheme.primary;
+    final edgePalette = edge.isCustom
+        ? tokens.graphColor(NovellogGraphPaletteKey.crimson)
+        : tokens.graphColor(NovellogGraphPaletteKey.indigo);
+    final baseColor = edgePalette.foreground;
     final alpha = isHighlighted
         ? 0.95
         : (edge.isCustom ? 0.85 : (0.45 + 0.4 * edge.strength));
@@ -681,10 +696,10 @@ class _CharacterGraphPainter extends CustomPainter {
         center: labelCenter,
         text: labelText,
         style: (textTheme.labelSmall ?? const TextStyle(fontSize: 11)).copyWith(
-          color: edge.isCustom ? colorScheme.tertiary : colorScheme.onSurface,
+          color: edge.isCustom ? edgePalette.foreground : colorScheme.onSurface,
           fontWeight: edge.isCustom ? FontWeight.w600 : FontWeight.normal,
         ),
-        borderColor: strokeColor.withValues(alpha: 0.45),
+        borderColor: edgePalette.border.withValues(alpha: 0.55),
       );
     }
   }
@@ -751,7 +766,7 @@ class _CharacterGraphPainter extends CustomPainter {
 
     canvas.drawRRect(
       rrect,
-      Paint()..color = colorScheme.surface.withValues(alpha: 0.92),
+      Paint()..color = tokens.cardSurface.withValues(alpha: 0.94),
     );
     canvas.drawRRect(
       rrect,
@@ -774,12 +789,13 @@ class _CharacterGraphPainter extends CustomPainter {
     required double radius,
     required bool selected,
   }) {
+    final palette = tokens.graphColor(NovellogGraphPaletteKey.indigo);
     if (selected) {
       canvas.drawCircle(
         center,
         radius + 5.0,
         Paint()
-          ..color = colorScheme.primary.withValues(alpha: 0.22)
+          ..color = palette.border.withValues(alpha: 0.25)
           ..style = PaintingStyle.fill,
       );
     }
@@ -788,7 +804,7 @@ class _CharacterGraphPainter extends CustomPainter {
       center,
       radius,
       Paint()
-        ..color = selected ? colorScheme.primary : colorScheme.primaryContainer
+        ..color = selected ? palette.foreground : palette.background
         ..style = PaintingStyle.fill,
     );
 
@@ -796,7 +812,7 @@ class _CharacterGraphPainter extends CustomPainter {
       center,
       radius,
       Paint()
-        ..color = colorScheme.primary
+        ..color = palette.border
         ..style = PaintingStyle.stroke
         ..strokeWidth = selected ? 2.6 : 1.6,
     );
@@ -808,9 +824,7 @@ class _CharacterGraphPainter extends CustomPainter {
         text: initial,
         style: (textTheme.titleMedium ?? const TextStyle(fontSize: 16))
             .copyWith(
-              color: selected
-                  ? colorScheme.onPrimary
-                  : colorScheme.onPrimaryContainer,
+              color: selected ? palette.background : palette.foreground,
               fontWeight: FontWeight.w700,
             ),
       ),
@@ -852,7 +866,7 @@ class _CharacterGraphPainter extends CustomPainter {
     );
     canvas.drawRRect(
       bgRect,
-      Paint()..color = colorScheme.surface.withValues(alpha: 0.88),
+      Paint()..color = tokens.cardSurface.withValues(alpha: 0.90),
     );
     namePainter.paint(
       canvas,
@@ -865,6 +879,7 @@ class _CharacterGraphPainter extends CustomPainter {
       oldDelegate.data != data ||
       oldDelegate.selectedCharacterId != selectedCharacterId ||
       oldDelegate.colorScheme != colorScheme ||
+      oldDelegate.tokens != tokens ||
       oldDelegate.textTheme != textTheme;
 }
 

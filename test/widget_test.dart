@@ -7,12 +7,14 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:novellog/design/app_preferences.dart';
 import 'package:novellog/editor.dart';
 import 'package:novellog/github/git_sync.dart';
 import 'package:novellog/github/github_connection.dart';
 import 'package:novellog/local_library.dart';
 import 'package:novellog/main.dart';
 import 'package:novellog/ui/git_history_page.dart';
+import 'package:novellog/ui/workspace_session.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -35,9 +37,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('端末に保存済み'), findsOneWidget);
     expect(find.text('8 文字 · 1 行'), findsOneWidget);
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.text('原稿'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('序章.md'));
+    await tester.tap(find.text('序章'));
     await tester.pumpAndSettle();
     expect(find.text('庭に霧が降りた。'), findsOneWidget);
   });
@@ -84,7 +86,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('夜明けの記録'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('変更とコミット'));
+    await tester.tap(find.byTooltip('履歴と同期'));
     await tester.pumpAndSettle();
     expect(find.text('原稿/序章.md'), findsOneWidget);
     await tester.tap(find.text('端末にコミット'));
@@ -109,12 +111,15 @@ void main() {
     await tester.pumpAndSettle();
 
     // フォルダを作成します。
+    await tester.tap(find.text('フォルダ構造'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('フォルダを作成'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), '原稿');
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
-    expect(find.text('原稿'), findsOneWidget);
+    final manuscriptFolder = find.widgetWithText(ListTile, '原稿');
+    expect(manuscriptFolder, findsOneWidget);
 
     // ファイルを名前変更します。
     final draftTile = find.ancestor(
@@ -152,7 +157,7 @@ void main() {
     expect(find.text('第一章.md'), findsNothing);
 
     // 「原稿」フォルダを開き、削除キャンセルと削除確定を確認します。
-    await tester.tap(find.text('原稿'));
+    await tester.tap(manuscriptFolder);
     await tester.pumpAndSettle();
     expect(find.text('第一章.md'), findsOneWidget);
 
@@ -181,7 +186,7 @@ void main() {
     expect(find.text('第一章.md'), findsNothing);
 
     // プロジェクト一覧へ戻り、ごみ箱画面から復元します。
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.text('作品ルート'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
@@ -252,7 +257,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('検証用作品'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('混在.txt'));
+    await tester.tap(find.text('混在'));
     await tester.pumpAndSettle();
 
     expect(find.text('複数の改行コードが混在しています。'), findsOneWidget);
@@ -538,13 +543,24 @@ void main() {
     expect(find.text('ローカルの変更をリモートへ送信しました。'), findsOneWidget);
   });
 
-  testWidgets('fast-forward 完了後に新しい原稿が取り込まれる', (tester) async {
+  testWidgets('fast-forward 完了後に新しい原稿が取り込まれ、開いている原稿も更新される', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     final root = Directory.systemTemp.createTempSync('novellog-widget-ff-');
     addTearDown(() => root.deleteSync(recursive: true));
     final library = LocalLibrary(root);
     final project = library.createProject('夜明けの記録');
     Directory(p.join(project.path, '.git')).createSync();
+    final active = library.createDraft(project, '序章.md')
+      ..writeAsStringSync('同期前');
+    final prefs = AppPreferencesController(library);
+    final session = WorkspaceSession(
+      library: library,
+      project: project,
+      preferences: prefs,
+    );
+    addTearDown(prefs.dispose);
+    addTearDown(session.dispose);
+    expect(session.openDraft(active), isTrue);
 
     const channel = MethodChannel('novellog/git');
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -569,6 +585,7 @@ void main() {
       ),
       onFastForward: (projectDir) async {
         File(p.join(projectDir.path, '新章.md')).writeAsStringSync('新しい朝');
+        active.writeAsStringSync('同期後');
       },
     );
     final coordinator = await _buildSignedInCoordinator(transport);
@@ -579,6 +596,7 @@ void main() {
           library: library,
           project: project,
           syncCoordinator: coordinator,
+          onFastForwardCompleted: session.reloadAfterFastForward,
         ),
       ),
     );
@@ -588,6 +606,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(transport.fastForwardCount, 1);
+    expect(session.activeDraft?.text, '同期後');
     expect(find.text('同期状態: 同期済み'), findsOneWidget);
     expect(find.text('リモートの変更を取り込みました。'), findsOneWidget);
     expect(File(p.join(project.path, '新章.md')).existsSync(), isTrue);

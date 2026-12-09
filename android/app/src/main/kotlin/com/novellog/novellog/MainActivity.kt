@@ -1,5 +1,6 @@
 package com.novellog.novellog
 
+import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -24,6 +25,24 @@ class MainActivity : FlutterActivity() {
                 "fetch", "push", "fastForward" -> sync.handle(call, response)
                 else -> response.notImplemented()
             }
+        }
+        // Android 12 以降のシステムアクセント色を取得する軽量チャネルです。
+        MethodChannel(messenger, "novellog/system_theme").setMethodCallHandler { call, response ->
+            when (call.method) {
+                "getSystemAccentColor" -> response.success(readSystemAccentColor())
+                else -> response.notImplemented()
+            }
+        }
+    }
+
+    private fun readSystemAccentColor(): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return null
+        }
+        return try {
+            getColor(android.R.color.system_accent1_500)
+        } catch (_: Exception) {
+            null
         }
     }
 }

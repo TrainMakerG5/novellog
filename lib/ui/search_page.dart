@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../analytics/word_count_log.dart';
+import '../design/novellog_components.dart';
+import '../design/novellog_tokens.dart';
 import '../editor.dart';
 import '../local_library.dart';
 import '../project/project_config.dart';
@@ -13,13 +15,21 @@ import 'dialogs.dart';
 /// プロジェクト内の原稿ファイルをファイル名および本文から検索する画面です。
 class SearchPage extends StatefulWidget {
   /// ローカルライブラリと検索対象のプロジェクトを指定して生成します。
-  const SearchPage({super.key, required this.library, required this.project});
+  const SearchPage({
+    super.key,
+    required this.library,
+    required this.project,
+    this.selectFile = false,
+  });
 
   /// 原稿の読み込みと保存を行うローカルライブラリです。
   final LocalLibrary library;
 
   /// 検索対象となる作品のディレクトリです。
   final Directory project;
+
+  /// 検索結果を開く代わりに、選んだファイルを呼び出し元へ返します。
+  final bool selectFile;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -66,6 +76,10 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _openMatch(SearchMatch match) async {
+    if (widget.selectFile) {
+      Navigator.of(context).pop(match.file);
+      return;
+    }
     await showStorageError(context, () async {
       final draft = widget.library.read(match.file);
       await Navigator.of(context).push<void>(
@@ -131,6 +145,7 @@ class _SearchPageState extends State<SearchPage> {
     final result = _result;
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final tokens = NovellogTokens.of(context);
 
     return Scaffold(
       appBar: AppBar(
@@ -140,7 +155,10 @@ class _SearchPageState extends State<SearchPage> {
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
             hintText: 'ファイル名・本文を検索',
+            filled: false,
             border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
             suffixIcon: _queryController.text.isNotEmpty
                 ? IconButton(
                     tooltip: '検索語をクリア',
@@ -160,7 +178,12 @@ class _SearchPageState extends State<SearchPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            padding: EdgeInsets.fromLTRB(
+              tokens.spacing.lg,
+              tokens.spacing.sm,
+              tokens.spacing.lg,
+              tokens.spacing.xs,
+            ),
             child: SegmentedButton<SearchMode>(
               segments: const [
                 ButtonSegment(value: SearchMode.all, label: Text('すべて')),
@@ -177,12 +200,15 @@ class _SearchPageState extends State<SearchPage> {
           ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding: EdgeInsets.symmetric(
+              horizontal: tokens.spacing.lg,
+              vertical: tokens.spacing.xs + 2,
+            ),
             child: Row(
               children: [
                 for (final role in DirectoryRole.values)
                   Padding(
-                    padding: const EdgeInsets.only(right: 8),
+                    padding: EdgeInsets.only(right: tokens.spacing.sm),
                     child: FilterChip(
                       label: Text(role.label),
                       selected: _selectedRoles.contains(role),
@@ -201,7 +227,12 @@ class _SearchPageState extends State<SearchPage> {
           ),
           if (result != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+              padding: EdgeInsets.fromLTRB(
+                tokens.spacing.lg,
+                2,
+                tokens.spacing.lg,
+                tokens.spacing.xs + 2,
+              ),
               child: Row(
                 children: [
                   Expanded(
@@ -214,22 +245,29 @@ class _SearchPageState extends State<SearchPage> {
                     Text(
                       '読込不可 ${result.skippedCount} 件をスキップ',
                       style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.error,
+                        color: tokens.status.error,
                       ),
                     ),
                 ],
               ),
             ),
-          const Divider(height: 1),
+          Divider(height: 1, color: tokens.hairlineBorder),
           Expanded(
             child: result == null
-                ? const Center(child: Text('キーワードを入力して原稿や資料を検索できます。'))
+                ? const NovellogEmptyState(
+                    icon: Icons.search,
+                    title: 'キーワードを入力して原稿や資料を検索できます。',
+                  )
                 : result.matches.isEmpty
-                ? const Center(child: Text('一致する項目が見つかりませんでした。'))
+                ? const NovellogEmptyState(
+                    icon: Icons.search_off_outlined,
+                    title: '一致する項目が見つかりませんでした。',
+                  )
                 : ListView.separated(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    padding: EdgeInsets.symmetric(vertical: tokens.spacing.xs),
                     itemCount: result.matches.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    separatorBuilder: (_, _) =>
+                        Divider(height: 1, color: tokens.hairlineBorder),
                     itemBuilder: (context, index) {
                       final match = result.matches[index];
                       return ListTile(
@@ -247,26 +285,30 @@ class _SearchPageState extends State<SearchPage> {
                               ),
                             ),
                             if (match.role != null) ...[
-                              const SizedBox(width: 8),
+                              SizedBox(width: tokens.spacing.sm),
                               Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: tokens.spacing.sm,
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: colorScheme.secondaryContainer,
-                                  borderRadius: BorderRadius.circular(12),
+                                  color: tokens.subtleSurface,
+                                  borderRadius: tokens.radius.smallBorderRadius,
+                                  border: Border.all(
+                                    color: tokens.hairlineBorder,
+                                    width: 1,
+                                  ),
                                 ),
                                 child: Text(
                                   match.role!.label,
                                   style: textTheme.labelSmall?.copyWith(
-                                    color: colorScheme.onSecondaryContainer,
+                                    color: colorScheme.onSurfaceVariant,
                                   ),
                                 ),
                               ),
                             ],
                             if (match.lineNumber != null) ...[
-                              const SizedBox(width: 6),
+                              SizedBox(width: tokens.spacing.xs + 2),
                               Text(
                                 'L${match.lineNumber}',
                                 style: textTheme.labelSmall?.copyWith(

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../design/novellog_components.dart';
+import '../design/novellog_tokens.dart';
 import '../local_library.dart';
 import 'dialogs.dart';
 
@@ -103,6 +105,7 @@ class _TrashPageState extends State<TrashPage> {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = NovellogTokens.of(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('ごみ箱'),
@@ -114,35 +117,42 @@ class _TrashPageState extends State<TrashPage> {
       body: _loadError != null
           ? StorageErrorView(message: _loadError!, onRetry: _reload)
           : _items.isEmpty
-          ? const Center(child: Text('ごみ箱は空です。'))
-          : ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+          ? const NovellogEmptyState(
+              icon: Icons.delete_outline,
+              title: 'ごみ箱は空です。',
+            )
+          : ListView.separated(
+              padding: EdgeInsets.all(tokens.spacing.lg),
               itemCount: _items.length,
+              separatorBuilder: (_, _) => SizedBox(height: tokens.spacing.sm),
               itemBuilder: (_, index) {
                 final item = _items[index];
                 final location = item.canRestore
                     ? item.originalLocationLabel
                     : '元の場所不明';
-                return ListTile(
-                  leading: Icon(_iconFor(item)),
-                  title: Text(item.name),
-                  subtitle: Text(
-                    '$location · ${_formatDateTime(item.deletedAt)}',
-                  ),
-                  trailing: PopupMenuButton<_TrashAction>(
-                    tooltip: '項目の操作',
-                    onSelected: (action) => _handleAction(item, action),
-                    itemBuilder: (_) => [
-                      if (item.canRestore)
+                return NovellogSectionCard(
+                  padding: EdgeInsets.zero,
+                  child: ListTile(
+                    leading: Icon(_iconFor(item)),
+                    title: Text(item.name),
+                    subtitle: Text(
+                      '$location · ${_formatDateTime(item.deletedAt)}',
+                    ),
+                    trailing: PopupMenuButton<_TrashAction>(
+                      tooltip: '項目の操作',
+                      onSelected: (action) => _handleAction(item, action),
+                      itemBuilder: (_) => [
+                        if (item.canRestore)
+                          const PopupMenuItem(
+                            value: _TrashAction.restore,
+                            child: Text('復元'),
+                          ),
                         const PopupMenuItem(
-                          value: _TrashAction.restore,
-                          child: Text('復元'),
+                          value: _TrashAction.deletePermanently,
+                          child: Text('完全に削除'),
                         ),
-                      const PopupMenuItem(
-                        value: _TrashAction.deletePermanently,
-                        child: Text('完全に削除'),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 );
               },

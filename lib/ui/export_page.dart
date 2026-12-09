@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../design/novellog_tokens.dart';
 import '../writing/novel_markup.dart';
 
 /// 原稿または章一覧を指定した出力形式へ変換し、コピーや保存を行う画面です。
@@ -209,8 +210,10 @@ class _ExportPageState extends State<ExportPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final tokens = NovellogTokens.of(context);
     final exported = _exportedText;
     final chapters = widget.chapters;
+    final screenHeight = MediaQuery.sizeOf(context).height;
 
     return Scaffold(
       appBar: AppBar(title: Text('エクスポート · ${widget.title}')),
@@ -219,62 +222,75 @@ class _ExportPageState extends State<ExportPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text('出力形式', style: theme.textTheme.titleSmall),
-                      if (chapters != null) ...[
-                        const SizedBox(width: 12),
-                        Text(
-                          '対象: ${chapters.length} 章',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final format in ExportFormat.values)
-                        ChoiceChip(
-                          label: Text(format.label),
-                          selected: _format == format,
-                          onSelected: (_) => setState(() => _format = format),
-                        ),
-                    ],
-                  ),
-                  if (_format == ExportFormat.plainText) ...[
-                    const SizedBox(height: 12),
-                    Text('ルビの扱い', style: theme.textTheme.titleSmall),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: screenHeight * 0.42),
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  tokens.spacing.lg,
+                  tokens.spacing.md,
+                  tokens.spacing.lg,
+                  tokens.spacing.sm,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        for (final mode in PlainTextRubyMode.values)
+                        Text('出力形式', style: theme.textTheme.titleSmall),
+                        if (chapters != null) ...[
+                          SizedBox(width: tokens.spacing.md),
+                          Text(
+                            '対象: ${chapters.length} 章',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    SizedBox(height: tokens.spacing.sm),
+                    Wrap(
+                      spacing: tokens.spacing.sm,
+                      runSpacing: tokens.spacing.sm,
+                      children: [
+                        for (final format in ExportFormat.values)
                           ChoiceChip(
-                            label: Text(mode.label),
-                            selected: _plainTextRubyMode == mode,
-                            onSelected: (_) =>
-                                setState(() => _plainTextRubyMode = mode),
+                            label: Text(format.label),
+                            selected: _format == format,
+                            onSelected: (_) => setState(() => _format = format),
                           ),
                       ],
                     ),
+                    if (_format == ExportFormat.plainText) ...[
+                      SizedBox(height: tokens.spacing.md),
+                      Text('ルビの扱い', style: theme.textTheme.titleSmall),
+                      SizedBox(height: tokens.spacing.sm),
+                      Wrap(
+                        spacing: tokens.spacing.sm,
+                        runSpacing: tokens.spacing.sm,
+                        children: [
+                          for (final mode in PlainTextRubyMode.values)
+                            ChoiceChip(
+                              label: Text(mode.label),
+                              selected: _plainTextRubyMode == mode,
+                              onSelected: (_) =>
+                                  setState(() => _plainTextRubyMode = mode),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-            const Divider(height: 1),
+            Divider(height: 1, color: tokens.hairlineBorder),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+              padding: EdgeInsets.fromLTRB(
+                tokens.spacing.lg,
+                tokens.spacing.sm + 2,
+                tokens.spacing.lg,
+                tokens.spacing.xs + 2,
+              ),
               child: Row(
                 children: [
                   Text('変換プレビュー', style: theme.textTheme.titleSmall),
@@ -290,29 +306,38 @@ class _ExportPageState extends State<ExportPage> {
             ),
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                padding: EdgeInsets.fromLTRB(
+                  tokens.spacing.lg,
+                  0,
+                  tokens.spacing.lg,
+                  tokens.spacing.md,
+                ),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: colorScheme.surfaceContainerLowest,
-                    border: Border.all(color: colorScheme.outlineVariant),
-                    borderRadius: BorderRadius.circular(12),
+                    color: tokens.editorCanvas,
+                    border: Border.all(color: tokens.hairlineBorder),
+                    borderRadius: tokens.radius.mediumBorderRadius,
                   ),
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
+                    padding: EdgeInsets.all(tokens.spacing.lg),
                     child: SizedBox(
                       width: double.infinity,
                       child: SelectableText(
                         exported.isEmpty ? '（出力内容はありません）' : exported,
-                        style: const TextStyle(fontSize: 14, height: 1.6),
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 1.6,
+                          color: tokens.editorText,
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-            const Divider(height: 1),
+            Divider(height: 1, color: tokens.hairlineBorder),
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.all(tokens.spacing.lg),
               child: Row(
                 children: [
                   Expanded(
@@ -323,7 +348,7 @@ class _ExportPageState extends State<ExportPage> {
                     ),
                   ),
                   if (widget.targetDirectory != null) ...[
-                    const SizedBox(width: 12),
+                    SizedBox(width: tokens.spacing.md),
                     Expanded(
                       child: FilledButton.icon(
                         onPressed: _saving ? null : () => _saveToFile(exported),

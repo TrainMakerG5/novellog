@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../analytics/word_count_log.dart';
+import '../design/novellog_components.dart';
+import '../design/novellog_tokens.dart';
 
 /// グラフの描画種別（累積折れ線または日別増減棒グラフ）を表します。
 enum WordCountChartMode {
@@ -99,6 +101,7 @@ class _WordCountChartPageState extends State<WordCountChartPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = NovellogTokens.of(context);
     final title = widget.projectTitle?.trim();
     return Scaffold(
       appBar: AppBar(
@@ -114,7 +117,7 @@ class _WordCountChartPageState extends State<WordCountChartPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.all(tokens.spacing.lg),
         children: [
           Row(
             children: [
@@ -124,17 +127,17 @@ class _WordCountChartPageState extends State<WordCountChartPage> {
                   value: '${_formatInt(_summary.totalCharacters)} 文字',
                 ),
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: tokens.spacing.sm),
               Expanded(
                 child: _SummaryCard(
                   label: '本日の増減',
                   value: '${_formatSignedInt(_summary.todayDelta)} 文字',
                   accentColor: _summary.todayDelta > 0
-                      ? scheme.primary
-                      : (_summary.todayDelta < 0 ? scheme.error : null),
+                      ? tokens.status.saved
+                      : (_summary.todayDelta < 0 ? tokens.status.error : null),
                 ),
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: tokens.spacing.sm),
               Expanded(
                 child: _SummaryCard(
                   label: '7日間平均',
@@ -144,7 +147,7 @@ class _WordCountChartPageState extends State<WordCountChartPage> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          SizedBox(height: tokens.spacing.lg),
           SegmentedButton<WordCountPeriod>(
             segments: const [
               ButtonSegment(
@@ -165,7 +168,7 @@ class _WordCountChartPageState extends State<WordCountChartPage> {
               });
             },
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: tokens.spacing.md),
           SegmentedButton<WordCountChartMode>(
             segments: const [
               ButtonSegment(
@@ -184,27 +187,28 @@ class _WordCountChartPageState extends State<WordCountChartPage> {
               setState(() => _mode = selection.first);
             },
           ),
-          const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: _points.isEmpty
-                  ? const SizedBox(
-                      height: 220,
-                      child: Center(child: Text('まだ文字数の記録がありません。')),
-                    )
-                  : SizedBox(
-                      height: 240,
-                      width: double.infinity,
-                      child: CustomPaint(
-                        painter: WordCountChartPainter(
-                          points: _points,
-                          mode: _mode,
-                          colorScheme: scheme,
-                        ),
+          SizedBox(height: tokens.spacing.lg),
+          NovellogSectionCard(
+            padding: EdgeInsets.all(tokens.spacing.cardPadding),
+            child: _points.isEmpty
+                ? ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 220),
+                    child: const NovellogEmptyState(
+                      icon: Icons.show_chart,
+                      title: 'まだ文字数の記録がありません。',
+                    ),
+                  )
+                : SizedBox(
+                    height: 240,
+                    width: double.infinity,
+                    child: CustomPaint(
+                      painter: WordCountChartPainter(
+                        points: _points,
+                        mode: _mode,
+                        colorScheme: scheme,
                       ),
                     ),
-            ),
+                  ),
           ),
         ],
       ),
@@ -255,29 +259,31 @@ class _SummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+    final tokens = NovellogTokens.of(context);
+    return NovellogSectionCard(
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.spacing.md,
+        vertical: tokens.spacing.md,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+          ),
+          SizedBox(height: tokens.spacing.xs + 2),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+              color: accentColor ?? scheme.onSurface,
             ),
-            const SizedBox(height: 6),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-                color: accentColor ?? scheme.onSurface,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
       ),
     );
   }

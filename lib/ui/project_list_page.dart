@@ -3,12 +3,17 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../design/app_preferences.dart';
+import '../design/novellog_components.dart';
+import '../design/novellog_tokens.dart';
 import '../local_library.dart';
 import '../project/project_config.dart';
+import 'appearance_settings_page.dart';
 import 'dialogs.dart';
-import 'file_list_page.dart';
 import 'github_page.dart';
+import 'project_workspace_page.dart';
 import 'trash_page.dart';
+import 'workspace_session.dart';
 
 enum _ProjectAction { rename, trash }
 
@@ -19,11 +24,13 @@ class ProjectList extends StatefulWidget {
     required this.library,
     required this.theme,
     required this.onThemeChanged,
+    required this.preferencesController,
   });
 
   final LocalLibrary library;
   final ThemeMode theme;
   final ValueChanged<ThemeMode> onThemeChanged;
+  final AppPreferencesController preferencesController;
 
   @override
   State<ProjectList> createState() => _ProjectListState();
@@ -38,6 +45,13 @@ class _ProjectListState extends State<ProjectList> {
   void initState() {
     super.initState();
     _reload();
+    if (widget.preferencesController.preferences.openLastDraftOnLaunch) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final draft = _resolveResume();
+        if (draft != null) _open(draft.project, draft: draft);
+      });
+    }
   }
 
   String? _readTitle(Directory project) {
@@ -71,15 +85,22 @@ class _ProjectListState extends State<ProjectList> {
     }
   }
 
-  Future<void> _open(Directory project) async {
+  ResolvedDraft? _resolveResume() => resolveLastOpenedDraft(
+    widget.library,
+    widget.preferencesController.preferences.lastOpenedDraft,
+  );
+
+  Future<void> _open(Directory project, {ResolvedDraft? draft}) async {
     await showStorageError(context, () async {
       widget.library.markOpened(project);
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => FileList(
+          builder: (_) => ProjectWorkspacePage(
             library: widget.library,
             project: project,
-            directory: project,
+            preferencesController: widget.preferencesController,
+            initialPosition: draft?.position,
+            initialDraft: draft?.file,
           ),
         ),
       );
@@ -134,7 +155,14 @@ class _ProjectListState extends State<ProjectList> {
             validator: (value) => widget.library.validateEntryName(value),
           );
           if (newName != null && mounted) {
-            widget.library.renameProject(project, newName);
+            final renamed = widget.library.renameProject(project, newName);
+            final previous =
+                widget.preferencesController.preferences.lastOpenedDraft;
+            if (previous?.projectFolderName == name) {
+              widget.preferencesController.setLastOpenedDraft(
+                previous!.copyWith(projectFolderName: p.basename(renamed.path)),
+              );
+            }
           }
         case _ProjectAction.trash:
           final confirmed = await confirmAction(
@@ -145,6 +173,14 @@ class _ProjectListState extends State<ProjectList> {
           );
           if (confirmed && mounted) {
             widget.library.trashProject(project);
+            if (widget
+                    .preferencesController
+                    .preferences
+                    .lastOpenedDraft
+                    ?.projectFolderName ==
+                name) {
+              widget.preferencesController.clearLastOpenedDraft();
+            }
           }
       }
       if (mounted) _reload();
@@ -153,9 +189,11 @@ class _ProjectListState extends State<ProjectList> {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = NovellogTokens.of(context);
+    final resume = _resolveResume();
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Novellog'),
+        title: const Text('本棚'),
         actions: [
           IconButton(
             tooltip: 'GitHub 連携',
@@ -166,6 +204,17 @@ class _ProjectListState extends State<ProjectList> {
             tooltip: 'ごみ箱',
             onPressed: _openTrash,
             icon: const Icon(Icons.delete_outline),
+          ),
+          IconButton(
+            tooltip: '外観・執筆設定',
+            icon: const Icon(Icons.tune),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => AppearanceSettingsPage(
+                  preferencesController: widget.preferencesController,
+                ),
+              ),
+            ),
           ),
           PopupMenuButton<ThemeMode>(
             tooltip: 'テーマ',
@@ -196,20 +245,33 @@ class _ProjectListState extends State<ProjectList> {
       body: _loadError != null
           ? StorageErrorView(message: _loadError!, onRetry: _reload)
           : ListView(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 96),
+              padding: EdgeInsets.fromLTRB(
+                tokens.spacing.lg,
+                tokens.spacing.md,
+                tokens.spacing.lg,
+                96,
+              ),
               children: [
-                Text(
-                  'Every word has a history.',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 32),
-                Text(
-                  'プロジェクト',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                const SizedBox(height: 12),
+                if (resume != null) ...[
+                  NovellogSectionCard(
+                    title: '前回の続きを書く',
+                    trailing: const Icon(Icons.arrow_forward),
+                    onTap: () => _open(resume.project, draft: resume),
+                    child: Text(
+                      [
+                        _projectTitles[resume.project.path] ??
+                            p.basename(resume.project.path),
+                        p.basenameWithoutExtension(resume.file.path),
+                      ].join(' / '),
+                    ),
+                  ),
+                  SizedBox(height: tokens.spacing.lg),
+                ],
                 if (_projects.isEmpty) const Text('プロジェクトを作成して執筆を始めましょう。'),
-                for (final project in _projects) _buildProjectTile(project),
+                for (final project in _projects) ...[
+                  _buildProjectTile(project),
+                  SizedBox(height: tokens.spacing.sm),
+                ],
               ],
             ),
       floatingActionButton: FloatingActionButton.extended(
@@ -223,19 +285,21 @@ class _ProjectListState extends State<ProjectList> {
   Widget _buildProjectTile(Directory project) {
     final folderName = p.basename(project.path);
     final title = _projectTitles[project.path];
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: const Icon(Icons.auto_stories_outlined),
-      title: Text(title ?? folderName),
-      subtitle: title != null ? Text(folderName) : null,
-      onTap: () => _open(project),
-      trailing: PopupMenuButton<_ProjectAction>(
-        tooltip: 'プロジェクトの操作',
-        onSelected: (action) => _act(project, action),
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: _ProjectAction.rename, child: Text('名前を変更')),
-          PopupMenuItem(value: _ProjectAction.trash, child: Text('削除')),
-        ],
+    return NovellogSectionCard(
+      padding: EdgeInsets.zero,
+      child: ListTile(
+        leading: const Icon(Icons.auto_stories_outlined),
+        title: Text(title ?? folderName),
+        subtitle: title != null ? Text(folderName) : null,
+        onTap: () => _open(project),
+        trailing: PopupMenuButton<_ProjectAction>(
+          tooltip: 'プロジェクトの操作',
+          onSelected: (action) => _act(project, action),
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: _ProjectAction.rename, child: Text('名前を変更')),
+            PopupMenuItem(value: _ProjectAction.trash, child: Text('削除')),
+          ],
+        ),
       ),
     );
   }

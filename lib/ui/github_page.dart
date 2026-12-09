@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../design/novellog_components.dart';
+import '../design/novellog_tokens.dart';
 import '../github/git_cloner.dart';
 import '../github/github_connection.dart';
 import '../local_library.dart';
@@ -228,104 +230,174 @@ class _GitHubPageState extends State<GitHubPage> {
   Widget build(BuildContext context) {
     final code = _deviceCode;
     final repositories = _repositories;
+    final tokens = NovellogTokens.of(context);
     return PopScope<Directory>(
       canPop: !_cloning,
       child: Scaffold(
         appBar: AppBar(title: const Text('GitHub 連携')),
         body: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsets.all(tokens.spacing.lg),
           children: [
             if (!_connection.isConfigured)
-              const Text('このビルドでは GitHub App のクライアント ID が設定されていません。')
-            else if (_loadingSession) ...[
-              TextButton(
-                onPressed: _busy ? null : _loadSession,
-                child: const Text('連携情報を読み込む'),
-              ),
-              if (_error != null)
-                TextButton(
-                  onPressed: _busy ? null : _disconnect,
-                  child: const Text('この端末の連携情報を削除'),
+              const NovellogSectionCard(
+                child: Text('このビルドでは GitHub App のクライアント ID が設定されていません。'),
+              )
+            else if (_loadingSession)
+              NovellogSectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextButton(
+                      onPressed: _busy ? null : _loadSession,
+                      child: const Text('連携情報を読み込む'),
+                    ),
+                    if (_error != null)
+                      TextButton(
+                        onPressed: _busy ? null : _disconnect,
+                        child: const Text('この端末の連携情報を削除'),
+                      ),
+                  ],
                 ),
-            ] else if (code != null) ...[
-              const Text('ブラウザーで GitHub を開き、次のコードを入力してください。'),
+              )
+            else if (code != null)
+              NovellogSectionCard(
+                title: 'デバイス認証',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('ブラウザーで GitHub を開き、次のコードを入力してください。'),
+                    SizedBox(height: tokens.spacing.md),
+                    Container(
+                      padding: EdgeInsets.symmetric(
+                        vertical: tokens.spacing.md,
+                        horizontal: tokens.spacing.lg,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.subtleSurface,
+                        borderRadius: tokens.radius.mediumBorderRadius,
+                        border: Border.all(
+                          color: tokens.hairlineBorder,
+                          width: 1,
+                        ),
+                      ),
+                      child: SelectableText(
+                        code.userCode,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                    ),
+                    SizedBox(height: tokens.spacing.md),
+                    FilledButton(
+                      onPressed: _openGitHub,
+                      child: const Text('GitHub を開く'),
+                    ),
+                    SizedBox(height: tokens.spacing.xs),
+                    TextButton(
+                      onPressed: _cancelSignIn,
+                      child: const Text('キャンセル'),
+                    ),
+                  ],
+                ),
+              )
+            else if (_login != null)
+              NovellogSectionCard(
+                trailing: const NovellogStatusBadge(
+                  label: '連携済み',
+                  kind: NovellogStatusKind.saved,
+                  compact: true,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.account_circle_outlined),
+                      title: Text('@$_login'),
+                      subtitle: const Text('この端末の連携アカウント'),
+                    ),
+                    SizedBox(height: tokens.spacing.sm),
+                    FilledButton(
+                      onPressed: _busy ? null : _loadRepositories,
+                      child: Text(repositories == null ? 'リポジトリを表示' : '一覧を更新'),
+                    ),
+                    if (_installPage != null) ...[
+                      SizedBox(height: tokens.spacing.sm),
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _openInstallPage,
+                        icon: const Icon(Icons.open_in_new),
+                        label: const Text('GitHub で許可するリポジトリを設定'),
+                      ),
+                    ],
+                    SizedBox(height: tokens.spacing.xs),
+                    TextButton(
+                      onPressed: _busy ? null : _disconnect,
+                      child: const Text('この端末の連携情報を削除'),
+                    ),
+                  ],
+                ),
+              )
+            else
+              NovellogSectionCard(
+                child: FilledButton(
+                  onPressed: _busy ? null : _signIn,
+                  child: const Text('GitHub アカウントと連携'),
+                ),
+              ),
+            if (_cloning)
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: SelectableText(
-                  code.userCode,
-                  style: Theme.of(context).textTheme.headlineMedium,
+                padding: EdgeInsets.only(top: tokens.spacing.md),
+                child: const NovellogSectionCard(
+                  child: Text('リポジトリをクローンしています。'),
                 ),
               ),
-              FilledButton(
-                onPressed: _openGitHub,
-                child: const Text('GitHub を開く'),
-              ),
-              TextButton(onPressed: _cancelSignIn, child: const Text('キャンセル')),
-            ] else if (_login != null) ...[
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.account_circle_outlined),
-                title: Text('@$_login'),
-                subtitle: const Text('この端末の連携アカウント'),
-              ),
-              FilledButton(
-                onPressed: _busy ? null : _loadRepositories,
-                child: Text(repositories == null ? 'リポジトリを表示' : '一覧を更新'),
-              ),
-              if (_installPage != null) ...[
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _openInstallPage,
-                  icon: const Icon(Icons.open_in_new),
-                  label: const Text('GitHub で許可するリポジトリを設定'),
-                ),
-              ],
-              TextButton(
-                onPressed: _busy ? null : _disconnect,
-                child: const Text('この端末の連携情報を削除'),
-              ),
-            ] else
-              FilledButton(
-                onPressed: _busy ? null : _signIn,
-                child: const Text('GitHub アカウントと連携'),
-              ),
-            if (_cloning) const Text('リポジトリをクローンしています。'),
             if (_busy)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: LinearProgressIndicator(),
+              Padding(
+                padding: EdgeInsets.symmetric(vertical: tokens.spacing.md),
+                child: const LinearProgressIndicator(),
               ),
             if (_error case final error?)
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  error,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
+                padding: EdgeInsets.symmetric(vertical: tokens.spacing.md),
+                child: NovellogErrorBanner(message: error),
               ),
             if (repositories != null && repositories.isEmpty)
-              Text(
-                _installPage != null
-                    ? '表示できるリポジトリがありません。「GitHub で許可するリポジトリを設定」から小説用リポジトリを許可したあと、「一覧を更新」を押してください。'
-                    : '表示できるリポジトリがありません。GitHub App のインストール先とアクセス権を確認してください。',
+              Padding(
+                padding: EdgeInsets.only(top: tokens.spacing.md),
+                child: NovellogEmptyState(
+                  icon: Icons.folder_off_outlined,
+                  title: '表示できるリポジトリがありません',
+                  message: _installPage != null
+                      ? '表示できるリポジトリがありません。「GitHub で許可するリポジトリを設定」から小説用リポジトリを許可したあと、「一覧を更新」を押してください。'
+                      : '表示できるリポジトリがありません。GitHub App のインストール先とアクセス権を確認してください。',
+                ),
               ),
-            if (repositories != null)
+            if (repositories != null && repositories.isNotEmpty) ...[
+              SizedBox(height: tokens.spacing.lg),
               for (final repository in repositories)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    repository.isPrivate ? Icons.lock_outline : Icons.public,
-                  ),
-                  title: Text(repository.fullName),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _busy ? null : () => _importRepository(repository),
-                  subtitle: Text(
-                    [
-                      repository.isPrivate ? '非公開' : '公開',
-                      if (repository.defaultBranch case final branch?) branch,
-                    ].join(' · '),
+                Padding(
+                  padding: EdgeInsets.only(bottom: tokens.spacing.sm),
+                  child: NovellogSectionCard(
+                    padding: EdgeInsets.zero,
+                    child: ListTile(
+                      leading: Icon(
+                        repository.isPrivate
+                            ? Icons.lock_outline
+                            : Icons.public,
+                      ),
+                      title: Text(repository.fullName),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: _busy ? null : () => _importRepository(repository),
+                      subtitle: Text(
+                        [
+                          repository.isPrivate ? '非公開' : '公開',
+                          if (repository.defaultBranch case final branch?)
+                            branch,
+                        ].join(' · '),
+                      ),
+                    ),
                   ),
                 ),
+            ],
           ],
         ),
       ),

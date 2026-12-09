@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../design/app_preferences.dart';
+import '../design/novellog_components.dart';
+import '../design/novellog_tokens.dart';
 import '../writing/ruby_preview.dart';
 
 /// プレビュー画面の文字サイズ設定です。
@@ -52,6 +55,9 @@ class PreviewPage extends StatefulWidget {
     this.initialVertical = false,
     this.initialFontSize = PreviewFontSize.medium,
     this.initialLineHeight = PreviewLineHeight.normal,
+    this.fontFamily,
+    this.initialFontSizeValue,
+    this.initialLineHeightValue,
   });
 
   /// 画面上部に表示する原稿タイトルです。
@@ -63,11 +69,20 @@ class PreviewPage extends StatefulWidget {
   /// 初期表示を縦書きにするかどうかです。
   final bool initialVertical;
 
-  /// 初期の文字サイズ設定です。
+  /// 初期の文字サイズプリセット設定です。
   final PreviewFontSize initialFontSize;
 
-  /// 初期の行間設定です。
+  /// 初期の行間プリセット設定です。
   final PreviewLineHeight initialLineHeight;
+
+  /// 初期表示に適用するフォントファミリ識別子です。
+  final String? fontFamily;
+
+  /// 執筆設定などから引き継ぐ任意の初期文字サイズ（pt）です。
+  final double? initialFontSizeValue;
+
+  /// 執筆設定などから引き継ぐ任意の初期行間倍率です。
+  final double? initialLineHeightValue;
 
   @override
   State<PreviewPage> createState() => _PreviewPageState();
@@ -77,14 +92,36 @@ class _PreviewPageState extends State<PreviewPage> {
   late bool _isVertical = widget.initialVertical;
   late PreviewFontSize _fontSize = widget.initialFontSize;
   late PreviewLineHeight _lineHeight = widget.initialLineHeight;
+  late String? _fontFamily = widget.fontFamily;
+  late double? _customFontSize = widget.initialFontSizeValue;
+  late double? _customLineHeight = widget.initialLineHeightValue;
   bool _showSettings = true;
+
+  double get _effectiveFontSize => _customFontSize ?? _fontSize.size;
+
+  double get _effectiveLineHeight => _customLineHeight ?? _lineHeight.height;
+
+  bool _isFontSizeSelected(PreviewFontSize option) {
+    if (_customFontSize != null) {
+      return (_customFontSize! - option.size).abs() < 0.01;
+    }
+    return _fontSize == option;
+  }
+
+  bool _isLineHeightSelected(PreviewLineHeight option) {
+    if (_customLineHeight != null) {
+      return (_customLineHeight! - option.height).abs() < 0.01;
+    }
+    return _lineHeight == option;
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
+    final tokens = NovellogTokens.of(context);
 
     return Scaffold(
+      backgroundColor: tokens.editorCanvas,
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
@@ -109,11 +146,12 @@ class _PreviewPageState extends State<PreviewPage> {
           children: [
             if (_showSettings) ...[
               Material(
-                color: colorScheme.surfaceContainerLow,
+                color: tokens.subtleSurface,
+                surfaceTintColor: Colors.transparent,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: tokens.spacing.lg,
+                    vertical: tokens.spacing.sm + 2,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -141,9 +179,11 @@ class _PreviewPageState extends State<PreviewPage> {
                           for (final option in PreviewFontSize.values)
                             ChoiceChip(
                               label: Text(option.label),
-                              selected: _fontSize == option,
-                              onSelected: (_) =>
-                                  setState(() => _fontSize = option),
+                              selected: _isFontSizeSelected(option),
+                              onSelected: (_) => setState(() {
+                                _customFontSize = null;
+                                _fontSize = option;
+                              }),
                             ),
                         ],
                       ),
@@ -157,9 +197,21 @@ class _PreviewPageState extends State<PreviewPage> {
                           for (final option in PreviewLineHeight.values)
                             ChoiceChip(
                               label: Text(option.label),
-                              selected: _lineHeight == option,
-                              onSelected: (_) =>
-                                  setState(() => _lineHeight = option),
+                              selected: _isLineHeightSelected(option),
+                              onSelected: (_) => setState(() {
+                                _customLineHeight = null;
+                                _lineHeight = option;
+                              }),
+                            ),
+                          const SizedBox(width: 8),
+                          Text('書体', style: theme.textTheme.labelMedium),
+                          for (final family in EditorFontFamily.values)
+                            ChoiceChip(
+                              label: Text(family.label),
+                              selected: _fontFamily == family.fontFamily,
+                              onSelected: (_) => setState(
+                                () => _fontFamily = family.fontFamily,
+                              ),
                             ),
                         ],
                       ),
@@ -167,32 +219,37 @@ class _PreviewPageState extends State<PreviewPage> {
                   ),
                 ),
               ),
-              const Divider(height: 1),
+              Divider(height: 1, color: tokens.hairlineBorder),
             ],
             Expanded(
-              child: widget.text.isEmpty
-                  ? Center(
-                      child: Text(
-                        'プレビューする本文がありません。',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
+              child: ColoredBox(
+                color: tokens.editorCanvas,
+                child: widget.text.isEmpty
+                    ? const NovellogEmptyState(
+                        icon: Icons.auto_stories_outlined,
+                        title: 'プレビューする本文がありません。',
+                      )
+                    : _isVertical
+                    ? VerticalNovelPreview(
+                        text: widget.text,
+                        fontSize: _effectiveFontSize,
+                        lineHeight: _effectiveLineHeight,
+                        fontFamily: _fontFamily,
+                        textColor: tokens.editorText,
+                        rubyColor: tokens.editorRubyText,
+                      )
+                    : Align(
+                        alignment: Alignment.topLeft,
+                        child: HorizontalNovelPreview(
+                          text: widget.text,
+                          fontSize: _effectiveFontSize,
+                          lineHeight: _effectiveLineHeight,
+                          fontFamily: _fontFamily,
+                          textColor: tokens.editorText,
+                          rubyColor: tokens.editorRubyText,
                         ),
                       ),
-                    )
-                  : _isVertical
-                  ? VerticalNovelPreview(
-                      text: widget.text,
-                      fontSize: _fontSize.size,
-                      lineHeight: _lineHeight.height,
-                    )
-                  : Align(
-                      alignment: Alignment.topLeft,
-                      child: HorizontalNovelPreview(
-                        text: widget.text,
-                        fontSize: _fontSize.size,
-                        lineHeight: _lineHeight.height,
-                      ),
-                    ),
+              ),
             ),
           ],
         ),

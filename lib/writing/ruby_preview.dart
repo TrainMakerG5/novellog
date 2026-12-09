@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../design/app_preferences.dart';
+import '../design/novellog_tokens.dart';
 import 'novel_markup.dart';
 
 /// ルビと傍点を付けた原稿を、選択できる横書きで表示します。
@@ -13,24 +15,50 @@ class HorizontalNovelPreview extends StatelessWidget {
     this.lineHeight = 1.75,
     this.padding = const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
     this.textColor,
+    this.rubyColor,
+    this.fontFamily,
   });
 
+  /// 表示する原稿テキストです。
   final String text;
+
+  /// 本文の文字サイズです。
   final double fontSize;
+
+  /// 本文の行間倍率です。
   final double lineHeight;
+
+  /// 本文周囲の余白です。
   final EdgeInsets padding;
+
+  /// 本文の文字色です。省略時はテーマに応じた紙面文字色を使用します。
   final Color? textColor;
+
+  /// ルビ・傍点の文字色です。省略時はテーマに応じた注釈文字色を使用します。
+  final Color? rubyColor;
+
+  /// 本文とルビに適用するフォントファミリ識別子です。
+  final String? fontFamily;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<NovellogTokens>();
+    final resolvedTextColor =
+        textColor ?? tokens?.editorText ?? theme.colorScheme.onSurface;
+    final resolvedRubyColor =
+        rubyColor ?? textColor ?? tokens?.editorRubyText ?? resolvedTextColor;
+
     final style = TextStyle(
+      fontFamily: fontFamily,
       fontSize: fontSize,
       height: lineHeight,
-      color: textColor ?? Theme.of(context).colorScheme.onSurface,
+      color: resolvedTextColor,
     );
     final annotationStyle = style.copyWith(
       fontSize: fontSize * 0.55,
       height: 1,
+      color: resolvedRubyColor,
     );
     final paragraphs = <List<InlineSpan>>[[]];
 
@@ -101,18 +129,35 @@ class VerticalNovelPreview extends StatelessWidget {
     this.padding = const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
     this.textColor,
     this.rubyColor,
+    this.fontFamily,
   });
 
+  /// 表示する原稿テキストです。
   final String text;
+
+  /// 本文の文字サイズです。
   final double fontSize;
+
+  /// 本文の行間（列送り）倍率です。
   final double lineHeight;
+
+  /// 描画領域周囲の余白です。
   final EdgeInsets padding;
+
+  /// 本文の文字色です。省略時はテーマに応じた紙面文字色を使用します。
   final Color? textColor;
+
+  /// ルビ・傍点の文字色です。省略時はテーマに応じた注釈文字色を使用します。
   final Color? rubyColor;
+
+  /// 本文とルビに適用するフォントファミリ識別子です。
+  final String? fontFamily;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final tokens = theme.extension<NovellogTokens>();
     final scaler = MediaQuery.textScalerOf(context);
     final baseSize = scaler.scale(fontSize);
     final annotationSize = scaler.scale(fontSize * 0.55);
@@ -122,7 +167,7 @@ class VerticalNovelPreview extends StatelessWidget {
     final annotationLane = annotationSize * 1.65;
     final laneGap = baseSize * 0.1;
     final columnPitch = math.max(rowPitch, baseLane + laneGap + annotationLane);
-    final tokens = NovelMarkupParser.parse(text);
+    final tokensList = NovelMarkupParser.parse(text);
     final locale = Localizations.maybeLocaleOf(context);
 
     return LayoutBuilder(
@@ -133,7 +178,10 @@ class VerticalNovelPreview extends StatelessWidget {
                 ((constraints.maxHeight - padding.vertical) / rowPitch).floor(),
               )
             : null;
-        final layout = _VerticalLayout.fromTokens(tokens, rowLimit: rowLimit);
+        final layout = _VerticalLayout.fromTokens(
+          tokensList,
+          rowLimit: rowLimit,
+        );
         final contentWidth =
             padding.horizontal + layout.columnCount * columnPitch;
         final width = constraints.hasBoundedWidth
@@ -158,14 +206,19 @@ class VerticalNovelPreview extends StatelessWidget {
                 baseInset: annotationLane + laneGap + baseLane / 2,
                 annotationInset: annotationLane / 2,
                 baseStyle: TextStyle(
+                  fontFamily: fontFamily,
                   fontSize: baseSize,
                   height: 1,
-                  color: textColor ?? colors.onSurface,
+                  color: textColor ?? tokens?.editorText ?? colors.onSurface,
                 ),
                 annotationStyle: TextStyle(
+                  fontFamily: fontFamily,
                   fontSize: annotationSize,
                   height: 1,
-                  color: rubyColor ?? colors.onSurfaceVariant,
+                  color:
+                      rubyColor ??
+                      tokens?.editorRubyText ??
+                      colors.onSurfaceVariant,
                 ),
                 locale: locale,
               ),
@@ -385,17 +438,42 @@ class _VerticalNovelPainter extends CustomPainter {
       locale != oldDelegate.locale;
 }
 
-/// 執筆中の選択範囲に、小説でよく使う記号を挿入します。
+/// 執筆中の選択範囲に、小説でよく使う記号・記法を 1 行横スクロールで挿入します。
+///
+/// `TextFieldTapRegion` と `ExcludeFocus` で保護されているため、ボタンを押しても
+/// 本文 `TextField` のフォーカスや日本語 IME の変換状態を壊しません。
 class NovelMarkupToolbar extends StatefulWidget {
   const NovelMarkupToolbar({
     super.key,
     required this.controller,
+    this.items,
+    this.isComposing,
     this.initiallyExpanded = true,
     this.onChanged,
   });
 
+  /// `items` が未指定の場合に使われる既定の 5 ツール一覧です。
+  static const List<MarkupToolItem> defaultItems = [
+    MarkupToolItem.ruby,
+    MarkupToolItem.bouten,
+    MarkupToolItem.cornerBrackets,
+    MarkupToolItem.ellipsis,
+    MarkupToolItem.dash,
+  ];
+
+  /// 挿入対象の本文コントローラーです。
   final TextEditingController controller;
+
+  /// 表示するツール項目一覧です。`null` の場合は `defaultItems` を表示します。
+  final List<MarkupToolItem>? items;
+
+  /// 外部から渡される IME 変換中フラグです。省略時は `controller.value` から判定します。
+  final bool? isComposing;
+
+  /// 初期状態でツール一覧を展開しておくかどうかです。
   final bool initiallyExpanded;
+
+  /// 記号が挿入された直後に呼ばれる任意のコールバックです。
   final VoidCallback? onChanged;
 
   @override
@@ -405,6 +483,14 @@ class NovelMarkupToolbar extends StatefulWidget {
 class _NovelMarkupToolbarState extends State<NovelMarkupToolbar> {
   late bool _expanded = widget.initiallyExpanded;
 
+  void _insertItem(MarkupToolItem item) {
+    _insert(
+      item.prefix,
+      suffix: item.suffix,
+      selectedCursorFromEnd: item.selectedCursorFromEnd,
+    );
+  }
+
   void _insert(
     String prefix, {
     String suffix = '',
@@ -412,11 +498,17 @@ class _NovelMarkupToolbarState extends State<NovelMarkupToolbar> {
   }) {
     final controller = widget.controller;
     final value = controller.value;
-    if (value.isComposingRangeValid && !value.composing.isCollapsed) return;
+    // IME 変換中は未確定文字列を壊さないよう挿入を厳密にスキップします。
+    if ((widget.isComposing ?? false) ||
+        (value.isComposingRangeValid && !value.composing.isCollapsed)) {
+      return;
+    }
 
     final selection = value.selection;
     final validSelection =
-        selection.isValid && selection.end <= value.text.length;
+        selection.isValid &&
+        selection.start >= 0 &&
+        selection.end <= value.text.length;
     final start = validSelection ? selection.start : value.text.length;
     final end = validSelection ? selection.end : start;
     final selected = suffix.isEmpty ? '' : value.text.substring(start, end);
@@ -435,44 +527,134 @@ class _NovelMarkupToolbarState extends State<NovelMarkupToolbar> {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: Wrap(
-          spacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            IconButton(
-              tooltip: _expanded ? '記号ツールバーを折りたたむ' : '記号ツールバーを展開',
-              onPressed: () => setState(() => _expanded = !_expanded),
-              icon: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
-            ),
-            if (_expanded) ...[
-              TextButton(
-                onPressed: () =>
-                    _insert('｜', suffix: '《》', selectedCursorFromEnd: 1),
-                child: const Text('ルビ'),
-              ),
-              TextButton(
-                onPressed: () => _insert('《《', suffix: '》》'),
-                child: const Text('傍点'),
-              ),
-              TextButton(
-                onPressed: () => _insert('「', suffix: '」'),
-                child: const Text('「」'),
-              ),
-              TextButton(
-                onPressed: () => _insert('……'),
-                child: const Text('……'),
-              ),
-              TextButton(
-                onPressed: () => _insert('──'),
-                child: const Text('──'),
-              ),
-            ],
-          ],
+    final theme = Theme.of(context);
+    final tokens = NovellogTokens.of(context);
+    final effectiveItems = widget.items ?? NovelMarkupToolbar.defaultItems;
+    final minTap = tokens.spacing.minTapTarget;
+
+    return TextFieldTapRegion(
+      child: ExcludeFocus(
+        child: Material(
+          color: tokens.subtleSurface,
+          surfaceTintColor: Colors.transparent,
+          child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: widget.controller,
+            builder: (context, value, _) {
+              final composing =
+                  (widget.isComposing ?? false) ||
+                  (value.isComposingRangeValid && !value.composing.isCollapsed);
+
+              Widget toolsRow = SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.only(right: 8),
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 120),
+                  opacity: composing ? 0.42 : 1.0,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final item in effectiveItems)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: _MarkupToolButton(
+                            item: item,
+                            minTapTarget: minTap,
+                            onPressed: () => _insertItem(item),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
+                    ),
+                    child: Row(
+                      mainAxisSize: constraints.hasBoundedWidth
+                          ? MainAxisSize.max
+                          : MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        IconButton(
+                          tooltip: _expanded ? '記号ツールバーを折りたたむ' : '記号ツールバーを展開',
+                          onPressed: () =>
+                              setState(() => _expanded = !_expanded),
+                          constraints: BoxConstraints(
+                            minWidth: minTap,
+                            minHeight: minTap,
+                          ),
+                          icon: Icon(
+                            _expanded ? Icons.expand_less : Icons.expand_more,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        if (_expanded)
+                          if (constraints.hasBoundedWidth)
+                            Expanded(child: toolsRow)
+                          else
+                            toolsRow,
+                      ],
+                    ),
+                  );
+                },
+              );
+            },
+          ),
         ),
+      ),
+    );
+  }
+}
+
+class _MarkupToolButton extends StatelessWidget {
+  const _MarkupToolButton({
+    required this.item,
+    required this.minTapTarget,
+    required this.onPressed,
+  });
+
+  final MarkupToolItem item;
+  final double minTapTarget;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = NovellogTokens.of(context);
+
+    return Tooltip(
+      message: item.description,
+      child: TextButton(
+        onPressed: onPressed,
+        style: TextButton.styleFrom(
+          minimumSize: Size(minTapTarget, minTapTarget),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          foregroundColor: theme.colorScheme.onSurface,
+          backgroundColor: tokens.cardSurface,
+          shape: RoundedRectangleBorder(
+            borderRadius: tokens.radius.smallBorderRadius,
+            side: BorderSide(color: tokens.hairlineBorder, width: 1),
+          ),
+        ),
+        child: item == MarkupToolItem.fullwidthSpace
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.space_bar_rounded,
+                    size: 16,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  Text(item.label),
+                ],
+              )
+            : Text(item.label),
       ),
     );
   }

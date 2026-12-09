@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../design/novellog_components.dart';
+import '../design/novellog_tokens.dart';
 import '../local_library.dart';
 import '../project/project_config.dart';
 
@@ -296,6 +298,7 @@ class _ProjectSettingsPageState extends State<ProjectSettingsPage> {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final colorScheme = Theme.of(context).colorScheme;
+    final tokens = NovellogTokens.of(context);
     final folderName = p.basename(widget.project.path);
 
     return Scaffold(
@@ -311,92 +314,83 @@ class _ProjectSettingsPageState extends State<ProjectSettingsPage> {
       body: Form(
         key: _formKey,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 48),
+          padding: EdgeInsets.fromLTRB(
+            tokens.spacing.lg,
+            tokens.spacing.lg,
+            tokens.spacing.lg,
+            tokens.spacing.xl + 24,
+          ),
           children: [
             if (_loadError != null) ...[
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(12),
+              NovellogErrorBanner(message: _loadError!),
+              SizedBox(height: tokens.spacing.lg),
+            ],
+            NovellogSectionCard(
+              title: '基本情報',
+              child: TextFormField(
+                controller: _titleController,
+                decoration: InputDecoration(
+                  labelText: '作品タイトル',
+                  hintText: folderName,
+                  helperText: '空欄の場合はプロジェクト一覧でフォルダ名が表示されます。',
+                  suffixIcon: _titleController.text.isNotEmpty
+                      ? IconButton(
+                          tooltip: 'タイトルをクリア',
+                          onPressed: _titleController.clear,
+                          icon: const Icon(Icons.clear),
+                        )
+                      : null,
                 ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.warning_amber_outlined,
-                      color: colorScheme.onErrorContainer,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _loadError!,
-                        style: TextStyle(color: colorScheme.onErrorContainer),
-                      ),
-                    ),
+              ),
+            ),
+            SizedBox(height: tokens.spacing.lg),
+            NovellogSectionCard(
+              title: 'ディレクトリの役割',
+              subtitle: '空欄の役割はプロジェクト直下のフォルダ名から自動検出されます。',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < DirectoryRole.values.length; i++) ...[
+                    if (i > 0) SizedBox(height: tokens.spacing.md),
+                    _buildRoleField(DirectoryRole.values[i]),
                   ],
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
-            Text('基本情報', style: textTheme.titleMedium),
-            const SizedBox(height: 8),
-            TextFormField(
-              controller: _titleController,
-              decoration: InputDecoration(
-                labelText: '作品タイトル',
-                hintText: folderName,
-                helperText: '空欄の場合はプロジェクト一覧でフォルダ名が表示されます。',
-                suffixIcon: _titleController.text.isNotEmpty
-                    ? IconButton(
-                        tooltip: 'タイトルをクリア',
-                        onPressed: _titleController.clear,
-                        icon: const Icon(Icons.clear),
-                      )
-                    : null,
+                ],
               ),
             ),
-            const SizedBox(height: 24),
-            Text('ディレクトリの役割', style: textTheme.titleMedium),
-            const SizedBox(height: 4),
-            Text(
-              '空欄の役割はプロジェクト直下のフォルダ名から自動検出されます。',
-              style: textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
+            SizedBox(height: tokens.spacing.lg),
+            NovellogSectionCard(
+              title: 'Git コミット設定',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextFormField(
+                    controller: _commitFormatController,
+                    decoration: InputDecoration(
+                      labelText: 'コミットメッセージ書式',
+                      hintText: ProjectConfig.defaultCommitFormat,
+                      helperText:
+                          '利用可能: {datetime}, {date}, {time}, {title}, {project}, {count}, {files}',
+                      helperMaxLines: 2,
+                      suffixIcon: _commitFormatController.text.isNotEmpty
+                          ? IconButton(
+                              tooltip: '既定に戻す',
+                              onPressed: _commitFormatController.clear,
+                              icon: const Icon(Icons.restart_alt),
+                            )
+                          : null,
+                    ),
+                  ),
+                  SizedBox(height: tokens.spacing.sm),
+                  Text(
+                    'プレビュー: ${_commitPreview()}',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 12),
-            for (final role in DirectoryRole.values) ...[
-              _buildRoleField(role),
-              const SizedBox(height: 12),
-            ],
-            const SizedBox(height: 16),
-            Text('Git コミット設定', style: textTheme.titleMedium),
-            const SizedBox(height: 8),
-            TextFormField(
-              controller: _commitFormatController,
-              decoration: InputDecoration(
-                labelText: 'コミットメッセージ書式',
-                hintText: ProjectConfig.defaultCommitFormat,
-                helperText:
-                    '利用可能: {datetime}, {date}, {time}, {title}, {project}, {count}, {files}',
-                helperMaxLines: 2,
-                suffixIcon: _commitFormatController.text.isNotEmpty
-                    ? IconButton(
-                        tooltip: '既定に戻す',
-                        onPressed: _commitFormatController.clear,
-                        icon: const Icon(Icons.restart_alt),
-                      )
-                    : null,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'プレビュー: ${_commitPreview()}',
-              style: textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 24),
+            SizedBox(height: tokens.spacing.xl),
             FilledButton.icon(
               onPressed: _save,
               icon: const Icon(Icons.save_outlined),

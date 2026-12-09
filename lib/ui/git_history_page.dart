@@ -5,20 +5,24 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../design/novellog_components.dart';
+import '../design/novellog_tokens.dart';
 import '../github/git_history.dart';
 import '../github/git_sync.dart';
+import '../github/git_transfer_size.dart';
 import '../github/github_connection.dart';
 import '../local_library.dart';
 import '../project/project_config.dart';
 
 /// 作品のローカル変更確認・コミット・GitHub 同期およびコミット履歴・差分を表示する画面です。
 class GitHistoryPage extends StatefulWidget {
-  /// ライブラリ、対象プロジェクト、任意の同期コーディネーターを指定して生成します。
+  /// ライブラリ、対象プロジェクト、任意の同期コーディネーターやコールバックを指定して生成します。
   const GitHistoryPage({
     super.key,
     required this.library,
     required this.project,
     this.syncCoordinator,
+    this.onFastForwardCompleted,
   });
 
   /// 設定や著者情報を保持するローカルライブラリです。
@@ -29,6 +33,9 @@ class GitHistoryPage extends StatefulWidget {
 
   /// テストや外部注入用の同期コーディネーターです。
   final GitSyncCoordinator? syncCoordinator;
+
+  /// fast-forward 同期によってローカル作業ツリーが更新された際に呼ばれるコールバックです。
+  final VoidCallback? onFastForwardCompleted;
 
   @override
   State<GitHistoryPage> createState() => _GitHistoryPageState();
@@ -48,7 +55,10 @@ class _GitHistoryPageState extends State<GitHistoryPage>
   late final TabController _tabController;
   late GitAuthor _author;
   GitReview? _review;
+  GitChangeSizeSummary _changeSizeSummary = GitChangeSizeSummary.empty;
   GitSyncSummary? _syncSummary;
+  int _lastCommittedBytes = 0;
+  int _lastSyncedTransferBytes = 0;
   String? _error;
   bool _busy = false;
   bool _syncing = false;
@@ -93,11 +103,21 @@ class _GitHistoryPageState extends State<GitHistoryPage>
     setState(() {
       _busy = true;
       _review = null;
+      _changeSizeSummary = GitChangeSizeSummary.empty;
       _error = notice;
     });
     try {
       final review = await _history.review(widget.project);
-      if (mounted) setState(() => _review = review);
+      final sizeSummary = GitTransferSizeCalculator.measureChanges(
+        widget.project,
+        review.changes,
+      );
+      if (mounted) {
+        setState(() {
+          _review = review;
+          _changeSizeSummary = sizeSummary;
+        });
+      }
     } on GitHistoryException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } finally {
@@ -150,6 +170,10 @@ class _GitHistoryPageState extends State<GitHistoryPage>
   }
 
   Future<bool> _commit(GitReview review) async {
+    final committedBytes = GitTransferSizeCalculator.measureChanges(
+      widget.project,
+      review.changes,
+    ).totalBytes;
     final input = await showDialog<({GitAuthor author, String message})>(
       context: context,
       builder: (_) => _CommitDialog(
@@ -176,6 +200,8 @@ class _GitHistoryPageState extends State<GitHistoryPage>
         email: input.author.email,
       );
       _syncSummary = null;
+      _lastCommittedBytes = committedBytes;
+      _lastSyncedTransferBytes = 0;
       // 新しいコミットが作成されたため、次回履歴タブ表示時に再取得できるようにします。
       _commits = null;
       ScaffoldMessenger.of(
@@ -197,12 +223,19 @@ class _GitHistoryPageState extends State<GitHistoryPage>
   }
 
   Future<void> _syncWithGitHub(GitReview review) async {
+    var pendingChangeBytes = 0;
     if (review.changes.isNotEmpty) {
+      pendingChangeBytes = GitTransferSizeCalculator.measureChanges(
+        widget.project,
+        review.changes,
+      ).totalBytes;
       final committed = await _commit(review);
       if (!committed || !mounted) return;
     }
 
     final currentReview = _review ?? review;
+    final beforeSyncSnapshot =
+        GitTransferSizeCalculator.captureWorktreeSnapshot(widget.project);
     setState(() {
       _busy = true;
       _syncing = true;
@@ -214,10 +247,37 @@ class _GitHistoryPageState extends State<GitHistoryPage>
         branch: currentReview.branch,
       );
       if (!mounted) return;
+      final afterSyncSnapshot =
+          GitTransferSizeCalculator.captureWorktreeSnapshot(widget.project);
+      final fastForwardBytes =
+          GitTransferSizeCalculator.measureSnapshotUpdateBytes(
+            beforeSyncSnapshot,
+            afterSyncSnapshot,
+          );
+      final didFastForward =
+          summary.status == GitSyncStatus.synced &&
+          (fastForwardBytes > 0 || summary.message.contains('取り込み'));
+
+      var transferBytes = 0;
+      if (summary.status == GitSyncStatus.synced) {
+        if (fastForwardBytes > 0) {
+          transferBytes = fastForwardBytes;
+        } else if (pendingChangeBytes > 0) {
+          transferBytes = pendingChangeBytes;
+        } else if (_lastCommittedBytes > 0) {
+          transferBytes = _lastCommittedBytes;
+        }
+        _lastCommittedBytes = 0;
+      }
+
       setState(() {
         _syncSummary = summary;
+        _lastSyncedTransferBytes = transferBytes;
         _commits = null;
       });
+      if (didFastForward) {
+        widget.onFastForwardCompleted?.call();
+      }
       await _reload();
       if (mounted && _tabController.index == 1 && !_logBusy) {
         await _loadLog();
@@ -262,6 +322,7 @@ class _GitHistoryPageState extends State<GitHistoryPage>
     final changes = review?.changes ?? const <GitChange>[];
     final isChangesTab = _tabController.index == 0;
     final anyBusy = _busy || _logBusy;
+    final tokens = NovellogTokens.of(context);
 
     return PopScope(
       canPop: !anyBusy,
@@ -286,30 +347,40 @@ class _GitHistoryPageState extends State<GitHistoryPage>
         body: TabBarView(
           controller: _tabController,
           children: [
-            _buildChangesTab(context, review, changes),
-            _buildHistoryTab(context),
+            _buildChangesTab(context, review, changes, tokens),
+            _buildHistoryTab(context, tokens),
           ],
         ),
         bottomNavigationBar: isChangesTab && review != null
-            ? SafeArea(
-                minimum: const EdgeInsets.all(16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (changes.isNotEmpty)
-                      FilledButton(
-                        onPressed: _busy ? null : () => _commit(review),
-                        child: const Text('端末にコミット'),
-                      ),
-                    if (_canSync) ...[
-                      if (changes.isNotEmpty) const SizedBox(height: 8),
-                      OutlinedButton(
-                        onPressed: _busy ? null : () => _syncWithGitHub(review),
-                        child: const Text('GitHub と同期'),
-                      ),
+            ? DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(color: tokens.hairlineBorder, width: 1),
+                  ),
+                ),
+                child: SafeArea(
+                  minimum: EdgeInsets.all(tokens.spacing.lg),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (changes.isNotEmpty)
+                        FilledButton(
+                          onPressed: _busy ? null : () => _commit(review),
+                          child: const Text('端末にコミット'),
+                        ),
+                      if (_canSync) ...[
+                        if (changes.isNotEmpty)
+                          SizedBox(height: tokens.spacing.sm),
+                        OutlinedButton(
+                          onPressed: _busy
+                              ? null
+                              : () => _syncWithGitHub(review),
+                          child: const Text('GitHub と同期'),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               )
             : null,
@@ -321,42 +392,111 @@ class _GitHistoryPageState extends State<GitHistoryPage>
     BuildContext context,
     GitReview? review,
     List<GitChange> changes,
+    NovellogTokens tokens,
   ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_busy) const LinearProgressIndicator(),
-        _SyncStatusBanner(
-          syncing: _syncing,
-          summary: _syncSummary,
-          canSync: _canSync,
+    final theme = Theme.of(context);
+    return CustomScrollView(
+      slivers: [
+        if (_busy) const SliverToBoxAdapter(child: LinearProgressIndicator()),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              tokens.spacing.lg,
+              tokens.spacing.md,
+              tokens.spacing.lg,
+              tokens.spacing.sm,
+            ),
+            child: _ThreeStageStatusCard(
+              review: review,
+              changeCount: changes.length,
+              pendingBytes: _changeSizeSummary.totalBytes,
+              syncing: _syncing,
+              summary: _syncSummary,
+              syncedTransferBytes: _lastSyncedTransferBytes,
+              canSync: _canSync,
+            ),
+          ),
         ),
         if (_error case final error?)
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              error,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                tokens.spacing.lg,
+                0,
+                tokens.spacing.lg,
+                tokens.spacing.sm,
+              ),
+              child: NovellogErrorBanner(message: error),
             ),
           ),
         if (review != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Text(review.branch.replaceFirst('refs/heads/', '')),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                tokens.spacing.lg,
+                tokens.spacing.xs,
+                tokens.spacing.lg,
+                tokens.spacing.xs,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.call_split_outlined,
+                    size: 16,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  SizedBox(width: tokens.spacing.xs),
+                  Expanded(
+                    child: Text(
+                      review.branch.replaceFirst('refs/heads/', ''),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         if (review != null && changes.isEmpty)
-          const Expanded(child: Center(child: Text('コミットする変更はありません。'))),
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Padding(
+              padding: EdgeInsets.all(tokens.spacing.xl),
+              child: const NovellogEmptyState(
+                icon: Icons.check_circle_outline,
+                title: 'コミットする変更はありません。',
+              ),
+            ),
+          ),
         if (changes.isNotEmpty)
-          Expanded(
-            child: ListView.builder(
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              tokens.spacing.lg,
+              tokens.spacing.xs,
+              tokens.spacing.lg,
+              tokens.spacing.lg,
+            ),
+            sliver: SliverList.separated(
               itemCount: changes.length,
+              separatorBuilder: (_, _) => SizedBox(height: tokens.spacing.xs),
               itemBuilder: (context, index) {
                 final change = changes[index];
-                return ListTile(
-                  title: Text(change.path),
-                  subtitle: Text(_changeKindLabel(change.kind)),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _busy ? null : () => _openWorkdirDiff(change),
+                final fileBytes = change.kind == GitChangeKind.deleted
+                    ? null
+                    : _changeSizeSummary.fileSizes[change.path];
+                final subtitleText = fileBytes != null
+                    ? '${_changeKindLabel(change.kind)} · ${GitTransferSizeCalculator.formatBytes(fileBytes)}'
+                    : _changeKindLabel(change.kind);
+                return NovellogSectionCard(
+                  padding: EdgeInsets.zero,
+                  child: ListTile(
+                    title: Text(change.path),
+                    subtitle: Text(subtitleText),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _busy ? null : () => _openWorkdirDiff(change),
+                  ),
                 );
               },
             ),
@@ -365,7 +505,7 @@ class _GitHistoryPageState extends State<GitHistoryPage>
     );
   }
 
-  Widget _buildHistoryTab(BuildContext context) {
+  Widget _buildHistoryTab(BuildContext context, NovellogTokens tokens) {
     final commits = _commits;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -373,32 +513,29 @@ class _GitHistoryPageState extends State<GitHistoryPage>
         if (_logBusy) const LinearProgressIndicator(),
         if (_logError case final error?)
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  error,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  onPressed: _logBusy ? null : _loadLog,
-                  child: const Text('再試行'),
-                ),
-              ],
+            padding: EdgeInsets.all(tokens.spacing.lg),
+            child: NovellogErrorBanner(
+              message: error,
+              actionLabel: '再試行',
+              onAction: _logBusy ? null : _loadLog,
             ),
           ),
         if (!_logBusy &&
             _logError == null &&
             commits != null &&
             commits.isEmpty)
-          const Expanded(child: Center(child: Text('コミット履歴はありません。'))),
+          const Expanded(
+            child: NovellogEmptyState(
+              icon: Icons.history_outlined,
+              title: 'コミット履歴はありません。',
+            ),
+          ),
         if (commits != null && commits.isNotEmpty)
           Expanded(
             child: ListView.separated(
               itemCount: commits.length,
-              separatorBuilder: (_, _) => const Divider(height: 1),
+              separatorBuilder: (_, _) =>
+                  Divider(height: 1, color: tokens.hairlineBorder),
               itemBuilder: (context, index) {
                 final commit = commits[index];
                 final summaryText = commit.summary.trim().isEmpty
@@ -437,6 +574,200 @@ class _GitHistoryPageState extends State<GitHistoryPage>
     String two(int v) => v.toString().padLeft(2, '0');
     return '${time.year}-${two(time.month)}-${two(time.day)} '
         '${two(time.hour)}:${two(time.minute)}';
+  }
+}
+
+class _ThreeStageStatusCard extends StatelessWidget {
+  const _ThreeStageStatusCard({
+    required this.review,
+    required this.changeCount,
+    required this.pendingBytes,
+    required this.syncing,
+    required this.summary,
+    required this.syncedTransferBytes,
+    required this.canSync,
+  });
+
+  final GitReview? review;
+  final int changeCount;
+  final int pendingBytes;
+  final bool syncing;
+  final GitSyncSummary? summary;
+  final int syncedTransferBytes;
+  final bool canSync;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = NovellogTokens.of(context);
+    final status = syncing
+        ? GitSyncStatus.syncing
+        : (summary?.status ?? GitSyncStatus.unsynced);
+    final syncLabel = switch (status) {
+      GitSyncStatus.unsynced => '未同期',
+      GitSyncStatus.offline => 'オフライン',
+      GitSyncStatus.syncing => '同期中',
+      GitSyncStatus.conflict => '競合',
+      GitSyncStatus.error => 'エラー',
+      GitSyncStatus.synced => '同期済み',
+    };
+    final syncColor = switch (status) {
+      GitSyncStatus.conflict || GitSyncStatus.error => tokens.status.conflict,
+      GitSyncStatus.synced => tokens.status.saved,
+      GitSyncStatus.syncing => tokens.status.editing,
+      _ => tokens.status.unsynced,
+    };
+
+    final ahead = summary?.ahead ?? 0;
+    final behind = summary?.behind ?? 0;
+    final hasCounts = !syncing && (ahead > 0 || behind > 0);
+    final detail = !canSync
+        ? 'GitHub 同期の設定がこのビルドに含まれていません。端末内での編集とコミットは利用できます。'
+        : syncing
+        ? 'GitHub と同期しています。'
+        : summary?.message;
+
+    final pendingColor = changeCount > 0
+        ? tokens.status.unsynced
+        : tokens.status.saved;
+
+    return NovellogSectionCard(
+      title: '保存と同期の状態',
+      padding: EdgeInsets.all(tokens.spacing.cardPadding),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _StatusRow(dotColor: tokens.status.saved, text: '端末に自動保存済み'),
+          SizedBox(height: tokens.spacing.xs + 2),
+          if (review == null)
+            _StatusRow(
+              dotColor: theme.colorScheme.onSurfaceVariant,
+              text: '未記録の変更を確認中…',
+            )
+          else ...[
+            _StatusRow(dotColor: pendingColor, text: '未記録の変更: $changeCount 件'),
+            if (changeCount > 0) ...[
+              SizedBox(height: tokens.spacing.xs),
+              Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: Text(
+                  '更新ファイル容量: ${GitTransferSizeCalculator.formatBytes(pendingBytes)}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ],
+          SizedBox(height: tokens.spacing.xs + 2),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: syncColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+              SizedBox(width: tokens.spacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: tokens.spacing.md,
+                      runSpacing: tokens.spacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '同期状態: $syncLabel',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color:
+                                status == GitSyncStatus.conflict ||
+                                    status == GitSyncStatus.error
+                                ? syncColor
+                                : theme.colorScheme.onSurface,
+                          ),
+                        ),
+                        if (hasCounts)
+                          Text(
+                            '先行 $ahead 件 / 遅延 $behind 件',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (detail != null) ...[
+                      SizedBox(height: tokens.spacing.xs),
+                      Text(
+                        detail,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    if (!syncing &&
+                        status == GitSyncStatus.synced &&
+                        syncedTransferBytes > 0) ...[
+                      SizedBox(height: tokens.spacing.xs),
+                      Text(
+                        '更新ファイル容量: ${GitTransferSizeCalculator.formatBytes(syncedTransferBytes)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.status.saved,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    if (!syncing && status == GitSyncStatus.conflict) ...[
+                      SizedBox(height: tokens.spacing.xs),
+                      Text(
+                        '競合を解消するため自動同期を停止しました。PC や GitHub 上で変更を統合してから再同期してください。',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.status.conflict,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusRow extends StatelessWidget {
+  const _StatusRow({required this.dotColor, required this.text});
+
+  final Color dotColor;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = NovellogTokens.of(context);
+    return Row(
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+        ),
+        SizedBox(width: tokens.spacing.sm),
+        Expanded(
+          child: Text(text, style: Theme.of(context).textTheme.bodyMedium),
+        ),
+      ],
+    );
   }
 }
 
@@ -504,6 +835,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = NovellogTokens.of(context);
     final commit = widget.commit;
     final titleText = commit != null
         ? (commit.summary.trim().isEmpty ? 'コミット差分' : commit.summary)
@@ -537,7 +869,10 @@ class _GitDiffPageState extends State<GitDiffPage> {
           if (result != null && result.truncated)
             Container(
               color: Theme.of(context).colorScheme.tertiaryContainer,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              padding: EdgeInsets.symmetric(
+                horizontal: tokens.spacing.lg,
+                vertical: tokens.spacing.sm,
+              ),
               child: Text(
                 '差分が大きいため一部を省略して表示しています。',
                 style: TextStyle(
@@ -547,30 +882,24 @@ class _GitDiffPageState extends State<GitDiffPage> {
             ),
           if (_error case final error?)
             Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    error,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton(
-                    onPressed: _busy ? null : _load,
-                    child: const Text('再試行'),
-                  ),
-                ],
+              padding: EdgeInsets.all(tokens.spacing.lg),
+              child: NovellogErrorBanner(
+                message: error,
+                actionLabel: '再試行',
+                onAction: _busy ? null : _load,
               ),
             ),
           if (!_busy && _error == null && result != null && files.isEmpty)
-            const Expanded(child: Center(child: Text('表示できる差分はありません。'))),
+            const Expanded(
+              child: NovellogEmptyState(
+                icon: Icons.difference_outlined,
+                title: '表示できる差分はありません。',
+              ),
+            ),
           if (files.isNotEmpty)
             Expanded(
               child: ListView.builder(
-                padding: const EdgeInsets.all(12),
+                padding: EdgeInsets.all(tokens.spacing.md),
                 itemCount: files.length,
                 itemBuilder: (context, index) =>
                     _DiffFileCard(file: files[index]),
@@ -590,14 +919,23 @@ class _CommitMetaHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = NovellogTokens.of(context);
     final shortOid = commit.oid.substring(0, math.min(12, commit.oid.length));
     final dt = commit.dateTime;
     String two(int v) => v.toString().padLeft(2, '0');
     final formatted =
         '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
     return Container(
-      color: scheme.surfaceContainerHighest,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: tokens.subtleSurface,
+        border: Border(
+          bottom: BorderSide(color: tokens.hairlineBorder, width: 1),
+        ),
+      ),
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.spacing.lg,
+        vertical: tokens.spacing.sm,
+      ),
       child: Text(
         '${commit.author} · $formatted · $shortOid',
         style: TextStyle(color: scheme.onSurfaceVariant),
@@ -614,84 +952,90 @@ class _DiffFileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tokens = NovellogTokens.of(context);
     final kindLabel = switch (file.kind) {
       GitChangeKind.added => '追加',
       GitChangeKind.modified => '変更',
       GitChangeKind.deleted => '削除',
     };
     final badgeColor = switch (file.kind) {
-      GitChangeKind.added =>
-        isDark ? const Color(0xFF1F4E2D) : const Color(0xFFD9F2DF),
-      GitChangeKind.deleted =>
-        isDark ? const Color(0xFF5A2224) : const Color(0xFFFADAD9),
+      GitChangeKind.added => tokens.diff.addedBackground,
+      GitChangeKind.deleted => tokens.diff.deletedBackground,
       GitChangeKind.modified => scheme.secondaryContainer,
     };
     final badgeTextColor = switch (file.kind) {
-      GitChangeKind.added =>
-        isDark ? const Color(0xFFB5E8C3) : const Color(0xFF164E27),
-      GitChangeKind.deleted =>
-        isDark ? const Color(0xFFF5B8B8) : const Color(0xFF6B1A1D),
+      GitChangeKind.added => tokens.diff.addedForeground,
+      GitChangeKind.deleted => tokens.diff.deletedForeground,
       GitChangeKind.modified => scheme.onSecondaryContainer,
     };
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            color: scheme.surfaceContainerHigh,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    file.path,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
+    return Padding(
+      padding: EdgeInsets.only(bottom: tokens.spacing.md),
+      child: NovellogSectionCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: tokens.subtleSurface,
+                border: Border(
+                  bottom: BorderSide(color: tokens.hairlineBorder, width: 1),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: badgeColor,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    kindLabel,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: badgeTextColor,
-                      fontWeight: FontWeight.w600,
+              ),
+              padding: EdgeInsets.symmetric(
+                horizontal: tokens.spacing.md,
+                vertical: tokens.spacing.sm,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      file.path,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
                   ),
-                ),
-              ],
+                  SizedBox(width: tokens.spacing.sm),
+                  Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: tokens.spacing.sm,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: badgeColor,
+                      borderRadius: tokens.radius.smallBorderRadius,
+                    ),
+                    child: Text(
+                      kindLabel,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: badgeTextColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          if (file.isBinary)
-            const Padding(
-              padding: EdgeInsets.all(12),
-              child: Text('バイナリファイルのため差分を表示できません。'),
-            )
-          else if (file.lines.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(12),
-              child: Text('内容の変更はありません。'),
-            )
-          else
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final line in file.lines) _DiffLineRow(line: line),
-              ],
-            ),
-        ],
+            if (file.isBinary)
+              Padding(
+                padding: EdgeInsets.all(tokens.spacing.md),
+                child: const Text('バイナリファイルのため差分を表示できません。'),
+              )
+            else if (file.lines.isEmpty)
+              Padding(
+                padding: EdgeInsets.all(tokens.spacing.md),
+                child: const Text('内容の変更はありません。'),
+              )
+            else
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final line in file.lines) _DiffLineRow(line: line),
+                ],
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -704,20 +1048,16 @@ class _DiffLineRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final scheme = Theme.of(context).colorScheme;
+    final tokens = NovellogTokens.of(context);
     final background = switch (line.kind) {
-      GitDiffLineKind.added =>
-        isDark ? const Color(0xFF163520) : const Color(0xFFE8F8EC),
-      GitDiffLineKind.deleted =>
-        isDark ? const Color(0xFF3E191B) : const Color(0xFFFDECEC),
+      GitDiffLineKind.added => tokens.diff.addedBackground,
+      GitDiffLineKind.deleted => tokens.diff.deletedBackground,
       GitDiffLineKind.context => Colors.transparent,
     };
     final textColor = switch (line.kind) {
-      GitDiffLineKind.added =>
-        isDark ? const Color(0xFFA8E6BA) : const Color(0xFF14532D),
-      GitDiffLineKind.deleted =>
-        isDark ? const Color(0xFFF3B2B5) : const Color(0xFF7F1D1D),
+      GitDiffLineKind.added => tokens.diff.addedForeground,
+      GitDiffLineKind.deleted => tokens.diff.deletedForeground,
       GitDiffLineKind.context => scheme.onSurface,
     };
     final prefix = switch (line.kind) {
@@ -730,7 +1070,7 @@ class _DiffLineRow extends StatelessWidget {
 
     return Container(
       color: background,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      padding: EdgeInsets.symmetric(horizontal: tokens.spacing.sm, vertical: 2),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -752,92 +1092,6 @@ class _DiffLineRow extends StatelessWidget {
               ),
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SyncStatusBanner extends StatelessWidget {
-  const _SyncStatusBanner({
-    required this.syncing,
-    required this.summary,
-    required this.canSync,
-  });
-
-  final bool syncing;
-  final GitSyncSummary? summary;
-  final bool canSync;
-
-  @override
-  Widget build(BuildContext context) {
-    final status = syncing
-        ? GitSyncStatus.syncing
-        : (summary?.status ?? GitSyncStatus.unsynced);
-    final label = switch (status) {
-      GitSyncStatus.unsynced => '未同期',
-      GitSyncStatus.offline => 'オフライン',
-      GitSyncStatus.syncing => '同期中',
-      GitSyncStatus.conflict => '競合',
-      GitSyncStatus.error => 'エラー',
-      GitSyncStatus.synced => '同期済み',
-    };
-    final scheme = Theme.of(context).colorScheme;
-    final background = switch (status) {
-      GitSyncStatus.conflict || GitSyncStatus.error => scheme.errorContainer,
-      GitSyncStatus.synced => scheme.primaryContainer,
-      _ => scheme.surfaceContainerHighest,
-    };
-    final foreground = switch (status) {
-      GitSyncStatus.conflict || GitSyncStatus.error => scheme.onErrorContainer,
-      GitSyncStatus.synced => scheme.onPrimaryContainer,
-      _ => scheme.onSurface,
-    };
-
-    final ahead = summary?.ahead ?? 0;
-    final behind = summary?.behind ?? 0;
-    final hasCounts = !syncing && (ahead > 0 || behind > 0);
-    final detail = !canSync
-        ? 'GitHub 同期の設定がこのビルドに含まれていません。端末内での編集とコミットは利用できます。'
-        : syncing
-        ? 'GitHub と同期しています。'
-        : summary?.message;
-
-    return Container(
-      color: background,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(
-                '同期状態: $label',
-                style: TextStyle(
-                  color: foreground,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              if (hasCounts) ...[
-                const SizedBox(width: 12),
-                Text(
-                  '先行 $ahead 件 / 遅延 $behind 件',
-                  style: TextStyle(color: foreground),
-                ),
-              ],
-            ],
-          ),
-          if (detail != null) ...[
-            const SizedBox(height: 4),
-            Text(detail, style: TextStyle(color: foreground)),
-          ],
-          if (!syncing && status == GitSyncStatus.conflict) ...[
-            const SizedBox(height: 4),
-            Text(
-              '競合を解消するため自動同期を停止しました。PC や GitHub 上で変更を統合してから再同期してください。',
-              style: TextStyle(color: foreground),
-            ),
-          ],
         ],
       ),
     );
@@ -872,6 +1126,7 @@ class _CommitDialogState extends State<_CommitDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = NovellogTokens.of(context);
     return AlertDialog(
       title: const Text('端末にコミット'),
       scrollable: true,
@@ -888,6 +1143,7 @@ class _CommitDialogState extends State<_CommitDialog> {
                   (value ?? '').trim().isEmpty ? 'メッセージを入力してください。' : null,
               onSaved: (value) => _message = value!.trim(),
             ),
+            SizedBox(height: tokens.spacing.md),
             TextFormField(
               initialValue: _name,
               decoration: const InputDecoration(labelText: '著者名'),
@@ -898,6 +1154,7 @@ class _CommitDialogState extends State<_CommitDialog> {
                   : null,
               onSaved: (value) => _name = value!.trim(),
             ),
+            SizedBox(height: tokens.spacing.md),
             TextFormField(
               initialValue: _email,
               keyboardType: TextInputType.emailAddress,

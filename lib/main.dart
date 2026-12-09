@@ -1,64 +1,89 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'design/app_preferences.dart';
+import 'design/novellog_theme.dart';
 import 'local_library.dart';
 import 'ui/project_list_page.dart';
+import 'ui/welcome_theme_page.dart';
 
-Future<void> main() async {
+Future<void> main({bool enableFirstLaunchThemePicker = true}) async {
   WidgetsFlutterBinding.ensureInitialized();
   final documents = await getApplicationDocumentsDirectory();
   final library = LocalLibrary(documents)..cleanupInterruptedImports();
-  runApp(NovellogApp(library: library));
+  runApp(
+    NovellogApp(
+      library: library,
+      enableFirstLaunchThemePicker: enableFirstLaunchThemePicker,
+    ),
+  );
 }
 
-/// Novellog アプリのルートウィジェットです。テーマ設定と言語構成を管理します。
+/// Novellog アプリの設定、テーマ、初回起動の導線を管理します。
 class NovellogApp extends StatefulWidget {
-  const NovellogApp({super.key, required this.library});
+  const NovellogApp({
+    super.key,
+    required this.library,
+    this.enableFirstLaunchThemePicker = false,
+  });
 
   final LocalLibrary library;
+  final bool enableFirstLaunchThemePicker;
 
   @override
   State<NovellogApp> createState() => _NovellogAppState();
 }
 
 class _NovellogAppState extends State<NovellogApp> {
-  late ThemeMode _theme = _loadInitialTheme();
+  late final AppPreferencesController _controller;
 
-  ThemeMode _loadInitialTheme() {
-    final saved = widget.library.theme;
-    return ThemeMode.values.firstWhere(
-      (mode) => mode.name == saved,
-      orElse: () => ThemeMode.system,
+  @override
+  void initState() {
+    super.initState();
+    _controller = AppPreferencesController(widget.library);
+    _controller.refreshSystemAccentColor(
+      fetcher: SystemThemeChannel.fetchAccentColor,
     );
   }
 
   @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Novellog',
-      locale: const Locale('ja'),
-      supportedLocales: const [Locale('ja')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff566952)),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xff566952),
-          brightness: Brightness.dark,
-        ),
-      ),
-      themeMode: _theme,
-      home: ProjectList(
-        library: widget.library,
-        theme: _theme,
-        onThemeChanged: (mode) {
-          widget.library.setTheme(mode.name);
-          setState(() => _theme = mode);
-        },
-      ),
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
+        final prefs = _controller.preferences;
+        ThemeData theme(Brightness brightness) => NovellogTheme.build(
+          brightness: brightness,
+          colorTheme: prefs.colorTheme,
+          accentColor: prefs.accentColor,
+          density: prefs.uiDensity,
+          systemAccentColor: _controller.systemAccentColor,
+        );
+
+        return MaterialApp(
+          title: 'Novellog',
+          locale: const Locale('ja'),
+          supportedLocales: const [Locale('ja')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: theme(Brightness.light),
+          darkTheme: theme(Brightness.dark),
+          themeMode: prefs.themeMode,
+          home: widget.enableFirstLaunchThemePicker && !prefs.themeInitialized
+              ? WelcomeThemePage(preferencesController: _controller)
+              : ProjectList(
+                  library: widget.library,
+                  theme: prefs.themeMode,
+                  onThemeChanged: _controller.setThemeMode,
+                  preferencesController: _controller,
+                ),
+        );
+      },
     );
   }
 }
