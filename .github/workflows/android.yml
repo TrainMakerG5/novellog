@@ -14,7 +14,7 @@ jobs:
         steps:
             - uses: actions/checkout@v4
               env:
-                  GIT_DEFAULT_HASH: sha256
+                  GIT_DEFAULT_HASH: sha1
               with:
                   persist-credentials: false
             - uses: actions/setup-java@v4
