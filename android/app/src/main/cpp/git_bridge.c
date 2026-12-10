@@ -1,5 +1,6 @@
 #include "git_clone.h"
 #include "git_history.h"
+#include "git_runtime.h"
 #include "git_sync.h"
 
 #include <jni.h>
@@ -456,4 +457,17 @@ JNIEXPORT jint JNICALL Java_com_novellog_novellog_AndroidGitSync_fastForwardNati
     free(head_text);
     free(target_text);
     return result;
+}
+
+JNIEXPORT jintArray JNICALL Java_com_novellog_novellog_AndroidGitDebugLog_lastErrorNative(
+    JNIEnv *env, jclass self)
+{
+    (void)self;
+    novellog_git_last_error err = novellog_git_get_last_error();
+    jint values[2] = {(jint)err.git_rc, (jint)err.git_error_class};
+    jintArray out = (*env)->NewIntArray(env, 2);
+    if (out != NULL) {
+        (*env)->SetIntArrayRegion(env, out, 0, 2, values);
+    }
+    return out;
 }

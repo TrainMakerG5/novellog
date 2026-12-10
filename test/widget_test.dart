@@ -669,6 +669,83 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('非埋め込み DraftEditor は保存失敗時にファイル切替を保留し、再試行成功後に遷移する', (
+    tester,
+  ) async {
+    var shouldFailFirst = true;
+    final savedFirst = <String>[];
+    final savedSecond = <String>[];
+    final blockedReasons = <String>[];
+    var activeFile = '第一章.md';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            final targetFile = activeFile;
+            return Column(
+              children: [
+                TextButton(
+                  onPressed: () => setState(() => activeFile = '第二章.md'),
+                  child: const Text('切替'),
+                ),
+                Expanded(
+                  child: DraftEditor(
+                    fileName: targetFile,
+                    draft: targetFile == '第一章.md'
+                        ? const Draft('第一章の本文', '\n', false)
+                        : const Draft('第二章の本文', '\n', false),
+                    save: (_, text) {
+                      if (targetFile == '第一章.md') {
+                        if (shouldFailFirst) {
+                          throw const FileSystemException('容量不足');
+                        }
+                        savedFirst.add(text);
+                      } else {
+                        savedSecond.add(text);
+                      }
+                    },
+                    onFileSwitchBlocked: blockedReasons.add,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 第一章を未保存のまま変更し、ファイル切替を試みます。
+    await tester.enterText(find.byType(TextField), '第一章の未保存追記');
+    await tester.pump();
+    await tester.tap(find.text('切替'));
+    await tester.pumpAndSettle();
+
+    // 保存失敗により旧原稿と旧タイトルが保持され、切替保留が通知されます。
+    expect(blockedReasons, hasLength(1));
+    expect(find.text('第一章'), findsOneWidget);
+    expect(find.text('第二章'), findsNothing);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+      '第一章の未保存追記',
+    );
+    expect(find.text('再試行'), findsOneWidget);
+
+    // 書き込みエラー解消後に再試行すると、旧原稿が保存されてから第二章へ遷移します。
+    shouldFailFirst = false;
+    await tester.tap(find.text('再試行'));
+    await tester.pumpAndSettle();
+
+    expect(savedFirst, ['第一章の未保存追記']);
+    expect(savedSecond, isEmpty);
+    expect(find.text('第二章'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+      '第二章の本文',
+    );
+  });
 }
 
 Future<GitSyncCoordinator> _buildSignedInCoordinator(

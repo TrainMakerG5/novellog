@@ -7,7 +7,10 @@ import java.io.File
 /**
  * Git 同期操作（fetch / push / fastForward）をネイティブライブラリへ橋渡しするハンドラです。
  */
-internal class AndroidGitSync(private val cache: File) {
+internal class AndroidGitSync(
+    private val cache: File,
+    private val isDebuggable: Boolean = false
+) {
     /**
      * MethodChannel からの同期リクエストを検証し、対応するネイティブ処理を実行します。
      */
@@ -28,9 +31,11 @@ internal class AndroidGitSync(private val cache: File) {
                 "fastForward" -> fastForward(project, branch, call, response)
                 else -> response.notImplemented()
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            AndroidGitDebugLog.logThrowable(isDebuggable, call.method, "sync_failed", error)
             response.error("sync_failed", null, null)
-        } catch (_: LinkageError) {
+        } catch (error: LinkageError) {
+            AndroidGitDebugLog.logThrowable(isDebuggable, call.method, "git_unavailable", error)
             response.error("git_unavailable", null, null)
         }
     }
@@ -58,10 +63,12 @@ internal class AndroidGitSync(private val cache: File) {
                 )
                 if (fields.size == 1) {
                     val code = fields[0]?.decodeToString() ?: "sync_failed"
+                    AndroidGitDebugLog.logNativeFailure(isDebuggable, "fetch", code)
                     response.error(code, null, null)
                     return@withCertificatesFile
                 }
                 if (fields.size != 5) {
+                    AndroidGitDebugLog.logNativeFailure(isDebuggable, "fetch", "sync_failed")
                     response.error("sync_failed", null, null)
                     return@withCertificatesFile
                 }
@@ -103,7 +110,7 @@ internal class AndroidGitSync(private val cache: File) {
                     tokenBytes,
                     certificates.absolutePath.toByteArray()
                 )
-                respondUnit(result, response)
+                respondUnit("push", result, response)
             } finally {
                 tokenBytes.fill(0)
             }
@@ -129,15 +136,17 @@ internal class AndroidGitSync(private val cache: File) {
             head.toByteArray(),
             target.toByteArray()
         )
-        respondUnit(result, response)
+        respondUnit("fastForward", result, response)
     }
 
-    private fun respondUnit(result: Int, response: MethodChannel.Result) {
+    private fun respondUnit(operation: String, result: Int, response: MethodChannel.Result) {
         if (result == 0) {
             response.success(null)
             return
         }
-        response.error(mapSyncError(result), null, null)
+        val mappedCode = mapSyncError(result)
+        AndroidGitDebugLog.logNativeFailure(isDebuggable, operation, mappedCode, result)
+        response.error(mappedCode, null, null)
     }
 
     private fun mapSyncError(result: Int): String = when (result) {

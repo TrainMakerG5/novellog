@@ -280,6 +280,7 @@ int novellog_sync_fetch(
 
     int fetch_rc = git_remote_fetch(remote, &refspecs, &fetch_opts, NULL);
     if (fetch_rc < 0) {
+        novellog_git_record_last_error(fetch_rc);
         result = map_network_error(fetch_rc);
         goto done;
     }
@@ -315,6 +316,9 @@ int novellog_sync_fetch(
     result = NOVELLOG_SYNC_OK;
 
 done:
+    if (result != NOVELLOG_SYNC_OK) {
+        novellog_git_record_last_error_if_unset();
+    }
     git_remote_free(remote);
     git_reference_free(remote_ref);
     git_reference_free(head_ref);
@@ -395,6 +399,9 @@ int novellog_sync_push(
     push_opts.callbacks.push_update_reference = on_push_update_reference;
 
     int push_rc = git_remote_push(remote, &refspecs, &push_opts);
+    if (push_rc < 0) {
+        novellog_git_record_last_error(push_rc);
+    }
     if (push_state.rejected) {
         result = push_state.result;
         goto done;
@@ -407,6 +414,9 @@ int novellog_sync_push(
     result = NOVELLOG_SYNC_OK;
 
 done:
+    if (result != NOVELLOG_SYNC_OK) {
+        novellog_git_record_last_error_if_unset();
+    }
     git_remote_free(remote);
     git_reference_free(head_ref);
     git_repository_free(repo);
@@ -537,6 +547,9 @@ int novellog_sync_fast_forward(
     git_checkout_options checkout_opts = GIT_CHECKOUT_OPTIONS_INIT;
     checkout_opts.checkout_strategy = GIT_CHECKOUT_SAFE;
     int checkout_rc = git_checkout_tree(repo, (const git_object *)target_tree, &checkout_opts);
+    if (checkout_rc < 0) {
+        novellog_git_record_last_error(checkout_rc);
+    }
     if (checkout_rc == GIT_ECONFLICT) {
         result = NOVELLOG_SYNC_DIRTY;
         goto done;
@@ -557,6 +570,9 @@ int novellog_sync_fast_forward(
     result = NOVELLOG_SYNC_OK;
 
 done:
+    if (result != NOVELLOG_SYNC_OK) {
+        novellog_git_record_last_error_if_unset();
+    }
     git_signature_free(signature);
     git_transaction_free(transaction);
     git_tree_free(target_tree);

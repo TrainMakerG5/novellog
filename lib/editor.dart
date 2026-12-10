@@ -82,6 +82,7 @@ class DraftEditor extends StatefulWidget {
     this.initialScrollOffset,
     this.onSessionPositionChanged,
     this.onFocusModeChanged,
+    this.onFileSwitchBlocked,
     this.handle,
   });
 
@@ -137,6 +138,9 @@ class DraftEditor extends StatefulWidget {
   /// 集中モードの有効・無効が切り替わった際に通知するコールバックです。
   final ValueChanged<bool>? onFocusModeChanged;
 
+  /// 非埋め込み時に保存失敗や IME 変換中でファイル切替を保留した際に理由を通知します。
+  final ValueChanged<String>? onFileSwitchBlocked;
+
   /// ワークスペース側から `flushNow` や `reloadFromDisk` を呼び出すためのハンドルです。
   final DraftEditorHandle? handle;
 
@@ -161,6 +165,10 @@ class DraftEditorState extends State<DraftEditor> {
   bool _showingExitDialog = false;
   bool _isFocusMode = false;
   bool _isSidePanelOpen = false;
+  bool _hasPendingWidgetSwitch = false;
+  late String _activeFileName;
+  String? _activeProjectTitle;
+  String? _activeContextLabel;
   int _lastReportedCursor = -1;
   double _lastReportedScroll = -1.0;
 
@@ -205,6 +213,7 @@ class DraftEditorState extends State<DraftEditor> {
   @override
   void initState() {
     super.initState();
+    _applyWidgetMetadata();
     widget.handle?._attach(this);
     _syncOwnedPreferences();
 
@@ -252,14 +261,46 @@ class DraftEditorState extends State<DraftEditor> {
         !identical(oldWidget.library, widget.library)) {
       _syncOwnedPreferences();
     }
-    if (!widget.embedded && oldWidget.fileName != widget.fileName) {
-      _editor.flush();
-      _replaceEditorBuffer(
-        widget.draft,
-        targetCursorOffset: widget.initialCursorOffset ?? 0,
-        targetScrollOffset: widget.initialScrollOffset ?? 0.0,
-      );
+    if (widget.embedded) {
+      _hasPendingWidgetSwitch = false;
+      _applyWidgetMetadata();
+      return;
     }
+    if (_activeFileName != widget.fileName) {
+      if (_editor.isComposing || !_editor.flush()) {
+        _hasPendingWidgetSwitch = true;
+        final reason = _editor.isComposing
+            ? '入力を確定してから原稿を切り替えてください。'
+            : (_editor.errorMessage ?? '変更を保存できなかったため原稿を切り替えられませんでした。');
+        _notifyFileSwitchBlocked(reason);
+      } else {
+        _hasPendingWidgetSwitch = false;
+        _applyWidgetMetadata();
+        _replaceEditorBuffer(
+          widget.draft,
+          targetCursorOffset: widget.initialCursorOffset ?? 0,
+          targetScrollOffset: widget.initialScrollOffset ?? 0.0,
+        );
+      }
+    } else {
+      _hasPendingWidgetSwitch = false;
+      _applyWidgetMetadata();
+    }
+  }
+
+  void _applyWidgetMetadata() {
+    _activeFileName = widget.fileName;
+    _activeProjectTitle = widget.projectTitle;
+    _activeContextLabel = widget.contextLabel;
+  }
+
+  void _notifyFileSwitchBlocked(String reason) {
+    final callback = widget.onFileSwitchBlocked;
+    if (callback == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      callback(reason);
+    });
   }
 
   void _syncOwnedPreferences() {
@@ -305,6 +346,17 @@ class DraftEditorState extends State<DraftEditor> {
   bool flushNow() {
     final ok = _editor.flush();
     _reportSessionPosition(force: true);
+    if (ok && _hasPendingWidgetSwitch && !widget.embedded) {
+      _hasPendingWidgetSwitch = false;
+      if (_activeFileName != widget.fileName) {
+        _applyWidgetMetadata();
+        _replaceEditorBuffer(
+          widget.draft,
+          targetCursorOffset: widget.initialCursorOffset ?? 0,
+          targetScrollOffset: widget.initialScrollOffset ?? 0.0,
+        );
+      }
+    }
     return ok;
   }
 
@@ -509,7 +561,7 @@ class DraftEditorState extends State<DraftEditor> {
         await Navigator.of(context).push<void>(
           MaterialPageRoute(
             builder: (_) => PreviewPage(
-              title: _displayTitle(widget.fileName),
+              title: _displayTitle(_activeFileName),
               text: text,
               fontFamily: prefs.editorFontFamily.fontFamily,
               initialFontSizeValue: prefs.editorFontSize,
@@ -530,10 +582,10 @@ class DraftEditorState extends State<DraftEditor> {
         await Navigator.of(context).push<void>(
           MaterialPageRoute(
             builder: (_) => ExportPage(
-              title: _displayTitle(widget.fileName),
+              title: _displayTitle(_activeFileName),
               text: text,
               targetDirectory: exportDir,
-              suggestedFileName: p.basename(widget.fileName),
+              suggestedFileName: p.basename(_activeFileName),
             ),
           ),
         );
@@ -606,13 +658,13 @@ class DraftEditorState extends State<DraftEditor> {
                   children: [
                     _InfoRow(
                       label: 'タイトル',
-                      value: _displayTitle(widget.fileName),
+                      value: _displayTitle(_activeFileName),
                     ),
                     Divider(
                       height: tokens.spacing.lg,
                       color: tokens.hairlineBorder,
                     ),
-                    _InfoRow(label: 'ファイル名', value: widget.fileName),
+                    _InfoRow(label: 'ファイル名', value: _activeFileName),
                     if (breadcrumb.isNotEmpty) ...[
                       Divider(
                         height: tokens.spacing.lg,
@@ -663,7 +715,7 @@ class DraftEditorState extends State<DraftEditor> {
 
   String _buildBreadcrumb() {
     final parts = <String>[];
-    final explicitProject = widget.projectTitle?.trim();
+    final explicitProject = _activeProjectTitle?.trim();
     if (explicitProject != null && explicitProject.isNotEmpty) {
       parts.add(explicitProject);
     } else if (widget.project != null) {
@@ -673,11 +725,11 @@ class DraftEditorState extends State<DraftEditor> {
       }
     }
 
-    final explicitContext = widget.contextLabel?.trim();
+    final explicitContext = _activeContextLabel?.trim();
     if (explicitContext != null && explicitContext.isNotEmpty) {
       parts.add(explicitContext);
     } else {
-      final dir = p.dirname(widget.fileName);
+      final dir = p.dirname(_activeFileName);
       if (dir != '.' && dir.isNotEmpty) {
         parts.add(dir.replaceAll('\\', '/'));
       }
@@ -952,7 +1004,7 @@ class DraftEditorState extends State<DraftEditor> {
     required double screenWidth,
   }) {
     final theme = Theme.of(context);
-    final title = _displayTitle(widget.fileName);
+    final title = _displayTitle(_activeFileName);
     final breadcrumb = _buildBreadcrumb();
     final showBackButton = !widget.embedded || widget.onBackToShelf != null;
     final showInlineQuickActions = screenWidth >= 380;

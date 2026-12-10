@@ -41,7 +41,11 @@ enum novellog_clone_result novellog_clone(
         goto done;
     }
 
-    switch (git_clone(&repository, url, path, &options)) {
+    int clone_rc = git_clone(&repository, url, path, &options);
+    if (clone_rc < 0) {
+        novellog_git_record_last_error(clone_rc);
+    }
+    switch (clone_rc) {
         case 0:
             result = git_repository_head(&head, repository) == 0 &&
                 git_reference_is_branch(head) &&
@@ -61,6 +65,9 @@ enum novellog_clone_result novellog_clone(
     }
 
 done:
+    if (result != NOVELLOG_CLONED) {
+        novellog_git_record_last_error_if_unset();
+    }
     git_reference_free(head);
     git_repository_free(repository);
     git_libgit2_shutdown();

@@ -165,6 +165,8 @@ int novellog_git_review(const char *path, novellog_history_report report, void *
     if (result == NOVELLOG_HISTORY_OK) {
         report(git_reference_name(snapshot.head), snapshot.head_id, snapshot.tree_id,
             snapshot.changes, payload);
+    } else {
+        novellog_git_record_last_error_if_unset();
     }
     free_snapshot(&snapshot);
     git_libgit2_shutdown();
@@ -221,6 +223,9 @@ int novellog_git_commit(
     result = NOVELLOG_HISTORY_OK;
 
 done:
+    if (result != NOVELLOG_HISTORY_OK) {
+        novellog_git_record_last_error_if_unset();
+    }
     git_transaction_free(transaction);
     git_reference_free(locked_head);
     git_signature_free(signature);
@@ -288,6 +293,9 @@ int novellog_git_log(
     result = NOVELLOG_HISTORY_OK;
 
 done:
+    if (result != NOVELLOG_HISTORY_OK) {
+        novellog_git_record_last_error_if_unset();
+    }
     git_commit_free(commit);
     git_revwalk_free(walk);
     git_reference_free(head);
@@ -482,6 +490,9 @@ int novellog_git_diff(
     result = NOVELLOG_HISTORY_OK;
 
 done:
+    if (result != NOVELLOG_HISTORY_OK) {
+        novellog_git_record_last_error_if_unset();
+    }
     git_patch_free(patch);
     git_diff_free(diff);
     git_odb_free(odb);

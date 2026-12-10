@@ -1,5 +1,6 @@
 package com.novellog.novellog
 
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -10,9 +11,10 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        val cloner = AndroidGitCloner(cacheDir)
-        val history = AndroidGitHistory()
-        val sync = AndroidGitSync(cacheDir)
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val cloner = AndroidGitCloner(cacheDir, isDebuggable)
+        val history = AndroidGitHistory(isDebuggable)
+        val sync = AndroidGitSync(cacheDir, isDebuggable)
         MethodChannel(
             messenger,
             "novellog/git",

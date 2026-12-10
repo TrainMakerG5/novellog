@@ -4,7 +4,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
-internal class AndroidGitHistory {
+internal class AndroidGitHistory(private val isDebuggable: Boolean = false) {
     fun handle(call: MethodCall, response: MethodChannel.Result) {
         val path = call.argument<String>("path")
         if (path.isNullOrBlank()) {
@@ -22,9 +22,11 @@ internal class AndroidGitHistory {
                 "diff" -> diff(project, call, response)
                 else -> response.notImplemented()
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            AndroidGitDebugLog.logThrowable(isDebuggable, call.method, "history_failed", error)
             response.error("history_failed", null, null)
-        } catch (_: LinkageError) {
+        } catch (error: LinkageError) {
+            AndroidGitDebugLog.logThrowable(isDebuggable, call.method, "git_unavailable", error)
             response.error("git_unavailable", null, null)
         }
     }
@@ -32,7 +34,9 @@ internal class AndroidGitHistory {
     private fun review(path: String, response: MethodChannel.Result) {
         val fields = reviewNative(path.toByteArray()).map { it.decodeToString() }
         if (fields.size == 1) {
-            response.error(fields.single(), null, null)
+            val code = fields.single()
+            AndroidGitDebugLog.logNativeFailure(isDebuggable, "review", code)
+            response.error(code, null, null)
             return
         }
         val changes = fields.drop(3).chunked(2).map { (kind, name) ->
@@ -50,12 +54,18 @@ internal class AndroidGitHistory {
             response.error("history_failed", null, null)
             return
         }
-        when (commitNative(values.map { it.toByteArray() }.toTypedArray())) {
-            0 -> response.success(null)
-            2 -> response.error("history_blocked", null, null)
-            3 -> response.error("history_stale", null, null)
-            4 -> response.error("history_unchanged", null, null)
-            else -> response.error("history_failed", null, null)
+        val result = commitNative(values.map { it.toByteArray() }.toTypedArray())
+        if (result == 0) {
+            response.success(null)
+        } else {
+            val mappedCode = when (result) {
+                2 -> "history_blocked"
+                3 -> "history_stale"
+                4 -> "history_unchanged"
+                else -> "history_failed"
+            }
+            AndroidGitDebugLog.logNativeFailure(isDebuggable, "commit", mappedCode, result)
+            response.error(mappedCode, null, null)
         }
     }
 
@@ -63,7 +73,9 @@ internal class AndroidGitHistory {
         val limit = call.argument<Int>("limit") ?: 50
         val fields = logNative(path.toByteArray(), limit)
         if (fields.size == 1) {
-            response.error(fields.single().decodeToString(), null, null)
+            val code = fields.single().decodeToString()
+            AndroidGitDebugLog.logNativeFailure(isDebuggable, "log", code)
+            response.error(code, null, null)
             return
         }
         require(fields.size % 4 == 0)
@@ -83,7 +95,9 @@ internal class AndroidGitHistory {
         val oid = call.argument<String>("commitOid").orEmpty()
         val fields = diffNative(path.toByteArray(), oid.toByteArray())
         if (fields.size == 1) {
-            response.error(fields.single().decodeToString(), null, null)
+            val code = fields.single().decodeToString()
+            AndroidGitDebugLog.logNativeFailure(isDebuggable, "diff", code)
+            response.error(code, null, null)
             return
         }
         var index = 0
