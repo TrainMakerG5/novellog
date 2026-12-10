@@ -13,7 +13,9 @@ import 'package:novellog/github/git_sync.dart';
 import 'package:novellog/github/github_connection.dart';
 import 'package:novellog/local_library.dart';
 import 'package:novellog/main.dart';
+import 'package:novellog/project/project_config.dart';
 import 'package:novellog/ui/git_history_page.dart';
+import 'package:novellog/ui/project_settings_page.dart';
 import 'package:novellog/ui/workspace_session.dart';
 import 'package:path/path.dart' as p;
 
@@ -668,6 +670,223 @@ void main() {
       find.textContaining('PC や GitHub 上で変更を統合してから再同期してください。'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('非埋め込み DraftEditor は保存失敗時にファイル切替を保留し、再試行成功後に遷移する', (
+    tester,
+  ) async {
+    var shouldFailFirst = true;
+    final savedFirst = <String>[];
+    final savedSecond = <String>[];
+    final blockedReasons = <String>[];
+    var activeFile = '第一章.md';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            final targetFile = activeFile;
+            return Column(
+              children: [
+                TextButton(
+                  onPressed: () => setState(() => activeFile = '第二章.md'),
+                  child: const Text('切替'),
+                ),
+                Expanded(
+                  child: DraftEditor(
+                    fileName: targetFile,
+                    draft: targetFile == '第一章.md'
+                        ? const Draft('第一章の本文', '\n', false)
+                        : const Draft('第二章の本文', '\n', false),
+                    save: (_, text) {
+                      if (targetFile == '第一章.md') {
+                        if (shouldFailFirst) {
+                          throw const FileSystemException('容量不足');
+                        }
+                        savedFirst.add(text);
+                      } else {
+                        savedSecond.add(text);
+                      }
+                    },
+                    onFileSwitchBlocked: blockedReasons.add,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 第一章を未保存のまま変更し、ファイル切替を試みます。
+    await tester.enterText(find.byType(TextField), '第一章の未保存追記');
+    await tester.pump();
+    await tester.tap(find.text('切替'));
+    await tester.pumpAndSettle();
+
+    // 保存失敗により旧原稿と旧タイトルが保持され、切替保留が通知されます。
+    expect(blockedReasons, hasLength(1));
+    expect(find.text('第一章'), findsOneWidget);
+    expect(find.text('第二章'), findsNothing);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+      '第一章の未保存追記',
+    );
+    expect(find.text('再試行'), findsOneWidget);
+
+    // 書き込みエラー解消後に再試行すると、旧原稿が保存されてから第二章へ遷移します。
+    shouldFailFirst = false;
+    await tester.tap(find.text('再試行'));
+    await tester.pumpAndSettle();
+
+    expect(savedFirst, ['第一章の未保存追記']);
+    expect(savedSecond, isEmpty);
+    expect(find.text('第二章'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+      '第二章の本文',
+    );
+  });
+
+  testWidgets('DraftEditor の文字入力で Split View サイドパネルが再ビルドされない', (tester) async {
+    tester.view.physicalSize = const Size(900, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    var sidePanelBuilds = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DraftEditor(
+          fileName: '序章.md',
+          draft: const Draft('初期', '\n', false),
+          save: (_, _) {},
+          sidePanelBuilder: (_) {
+            sidePanelBuilds++;
+            return const Center(child: Text('参照パネル本体'));
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 大画面の参照パネルを開きます。
+    await tester.tap(find.byTooltip('資料'));
+    await tester.pumpAndSettle();
+    expect(find.text('参照パネル本体'), findsOneWidget);
+    final buildsAfterOpen = sidePanelBuilds;
+
+    // 本文を複数回入力してもサイドパネルは再ビルドされず、文字数表示だけ更新されます。
+    await tester.enterText(find.byType(TextField), '初期の文章を追記');
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '初期の文章を追記さらに追加');
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(sidePanelBuilds, buildsAfterOpen);
+    expect(find.textContaining('13 文字'), findsOneWidget);
+  });
+
+  testWidgets(
+    'ProjectSettingsPage は .novellog.json 読込失敗時に下部保存ボタンも無効化して上書きを防ぐ',
+    (tester) async {
+      final root = Directory.systemTemp.createTempSync(
+        'novellog-settings-broken-',
+      );
+      addTearDown(() => root.deleteSync(recursive: true));
+      final library = LocalLibrary(root);
+      final project = library.createProject('壊れた設定テスト');
+      final configFile = File(p.join(project.path, ProjectConfig.fileName))
+        ..writeAsStringSync('{broken-json');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProjectSettingsPage(library: library, project: project),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 上部の保存ボタンだけでなく、下部の「設定を保存」ボタンも無効化されています。
+      final topSave = tester.widget<TextButton>(
+        find.widgetWithText(TextButton, '保存'),
+      );
+      expect(topSave.onPressed, isNull);
+
+      final bottomSaveFinder = find.widgetWithText(FilledButton, '設定を保存');
+      await tester.scrollUntilVisible(
+        bottomSaveFinder,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final bottomSave = tester.widget<FilledButton>(bottomSaveFinder);
+      expect(bottomSave.onPressed, isNull);
+
+      await tester.tap(bottomSaveFinder);
+      await tester.pumpAndSettle();
+      expect(configFile.readAsStringSync(), '{broken-json');
+    },
+  );
+
+  testWidgets('非埋め込み DraftEditor は IME 変換中の保留切替を非アクティブ化で誤発火しない', (
+    tester,
+  ) async {
+    var activeFile = '第一章.md';
+    final blockedReasons = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            final targetFile = activeFile;
+            return Column(
+              children: [
+                TextButton(
+                  onPressed: () => setState(() => activeFile = '第二章.md'),
+                  child: const Text('切替'),
+                ),
+                Expanded(
+                  child: DraftEditor(
+                    fileName: targetFile,
+                    draft: targetFile == '第一章.md'
+                        ? const Draft('第一章', '\n', false)
+                        : const Draft('第二章', '\n', false),
+                    save: (_, _) {},
+                    onFileSwitchBlocked: blockedReasons.add,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // IME 変換中状態を作り、その状態でファイル切替を要求します。
+    final field = tester.widget<TextField>(find.byType(TextField));
+    field.controller!.value = const TextEditingValue(
+      text: '第一章よあけ',
+      selection: TextSelection.collapsed(offset: 6),
+      composing: TextRange(start: 3, end: 6),
+    );
+    await tester.pump();
+    await tester.tap(find.text('切替'));
+    await tester.pumpAndSettle();
+    expect(blockedReasons, hasLength(1));
+    expect(find.text('第一章'), findsOneWidget);
+
+    // アプリが非アクティブになっても IME 変換中なら新バッファへ切り替わりません。
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(find.text('第一章'), findsOneWidget);
+    expect(field.controller!.text, '第一章よあけ');
+    expect(
+      field.controller!.value.composing,
+      const TextRange(start: 3, end: 6),
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 }
 

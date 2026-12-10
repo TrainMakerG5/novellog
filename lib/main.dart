@@ -36,6 +36,7 @@ class NovellogApp extends StatefulWidget {
 
 class _NovellogAppState extends State<NovellogApp> {
   late final AppPreferencesController _controller;
+  final NovellogThemeCache _themeCache = NovellogThemeCache();
 
   @override
   void initState() {
@@ -54,16 +55,15 @@ class _NovellogAppState extends State<NovellogApp> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _controller,
-      builder: (context, _) {
-        final prefs = _controller.preferences;
-        ThemeData theme(Brightness brightness) => NovellogTheme.build(
+    return ValueListenableBuilder<AppThemeSignature>(
+      valueListenable: _controller.themeListenable,
+      builder: (context, themeState, _) {
+        ThemeData theme(Brightness brightness) => _themeCache.resolve(
           brightness: brightness,
-          colorTheme: prefs.colorTheme,
-          accentColor: prefs.accentColor,
-          density: prefs.uiDensity,
-          systemAccentColor: _controller.systemAccentColor,
+          colorTheme: themeState.colorTheme,
+          accentColor: themeState.accentColor,
+          density: themeState.uiDensity,
+          systemAccentColor: themeState.systemAccentColor,
         );
 
         return MaterialApp(
@@ -73,12 +73,14 @@ class _NovellogAppState extends State<NovellogApp> {
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           theme: theme(Brightness.light),
           darkTheme: theme(Brightness.dark),
-          themeMode: prefs.themeMode,
-          home: widget.enableFirstLaunchThemePicker && !prefs.themeInitialized
+          themeMode: themeState.themeMode,
+          home:
+              widget.enableFirstLaunchThemePicker &&
+                  !themeState.themeInitialized
               ? WelcomeThemePage(preferencesController: _controller)
               : ProjectList(
                   library: widget.library,
-                  theme: prefs.themeMode,
+                  theme: themeState.themeMode,
                   onThemeChanged: _controller.setThemeMode,
                   preferencesController: _controller,
                 ),

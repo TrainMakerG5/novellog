@@ -11,7 +11,7 @@ import javax.net.ssl.X509TrustManager
  */
 internal object AndroidGitCertificates {
     /**
-     * 一時証明書ファイルを作成して [block] を実行し、終了後にファイルを削除します。
+     * 現在の端末信頼ストアから一時証明書ファイルを作成して [block] を実行し、終了後に削除します。
      */
     inline fun <T> withCertificatesFile(cache: File, block: (File) -> T): T {
         val certificates = File.createTempFile("novellog-ca-", ".pem", cache)

@@ -13,9 +13,9 @@ Flutter と Dart で Android アプリを構築し、Material 3（`material_ui` 
 
 ## 外観、作品セッション、相関図
 
-- **外観設定（`lib/design/`）**では `AppPreferencesController` が `preferences.json` を永続化し、`NovellogTheme` と `NovellogTokens` が 5 テーマ、明暗と密度に応じた配色・余白・タイポグラフィを供給する。Android 12 以降のアクセント色を MethodChannel `novellog/system_theme` から取得する。本文の組版設定は `DraftEditor` とプレビューに渡す。
-- **作品画面（`ProjectWorkspacePage`）**は `IndexedStack` で 4 タブを保持し、画面幅・キーボード・集中モードに応じてナビゲーションを切り替える。`WorkspaceSession` が開いている原稿と再開位置の永続化、ファイル操作後のパス追従、同期後の再読み込みを担う。`DraftEditorHandle` を使い、原稿の変更時や履歴・資料へ切り替える前に IME 変換を確認し、原稿と相関図の待機中の保存を完了させる。
-- **相関図（`lib/graph/`）**では `GraphRepository` が `.novellog/graphs/<id>.graph.json` と `<id>.layout.json` の境界検証・原子的書き込み・資料リンク更新・旧データの取り込みを担う。ノード、エッジ、座標キーは ID 順に正規化する。`GraphEditorController` が編集・フィルタ・自動保存・Undo/Redo を、`GraphLayoutEngine` が力学／同心円の配置を、`RelationshipGraphView` が `CustomPainter` とタッチ操作を担当する。原稿・検索・文字数の走査では隠しディレクトリを除外し、Git では相関図 JSON を作業ツリーの一部として扱う。
+- **外観設定（`lib/design/`）**では `AppPreferencesController` が `preferences.json` を永続化し、テーマ変更時のみ発火する `themeListenable` と `NovellogThemeCache` により本文組版等の設定変更で `ThemeData` を再構築しない。スライダー操作時は `persist: false` でメモリプレビューのみ即時反映し、`onChangeEnd` や破棄時の `flush()`（およびデバウンス）でディスクへ書き出す。`NovellogTheme` と `NovellogTokens` が 5 テーマ、明暗と密度に応じた配色・余白・タイポグラフィを供給する。Android 12 以降のアクセント色を MethodChannel `novellog/system_theme` から取得する。本文の組版設定は `DraftEditor` とプレビューに渡す。
+- **作品画面（`ProjectWorkspacePage`）**は `IndexedStack` で 4 タブを保持し、画面幅・キーボード・集中モードに応じてナビゲーションを切り替える。`WorkspaceSession` が開いている原稿と再開位置の永続化、ファイル操作後のパス追従（フォルダ改名・移動時の `.novellog.json` 役割パス追従を含む）、同期後の再読み込みを担う。`DraftEditor` は `DraftEditorController` の購読をヘッダー・エラーバナー・下部ステータス行に局所化して文字入力時の不要な再ビルドを抑え、非埋め込み時のファイル切替で保存失敗や IME 変換中を検知した場合は旧バッファと表示メタデータを保持して再試行可能にする。`DraftEditorHandle` を使い、原稿の変更時や履歴・資料へ切り替える前、およびアプリ非アクティブ化時に原稿と相関図の待機中の保存を完了させる。
+- **相関図（`lib/graph/`）**では `GraphRepository` が `.novellog/graphs/<id>.graph.json` と `<id>.layout.json` の境界検証・原子的書き込み・資料リンク更新・旧データの取り込みを担う。ノード、エッジ、座標キーは ID 順に正規化する。`GraphEditorController` が編集・フィルタ・自動保存・Undo/Redo を担い、`visibleNodes`・`visibleEdges`・`searchMatchedNodes` と正規化検索語をキャッシュして二重通知を防ぎ、`replaceActiveGraph` や `dispose` の前に所有者が `flush()` または `discardPendingChanges()` を呼ぶ契約を保つ。`GraphLayoutEngine` が力学／同心円の配置を、`RelationshipGraphView` が `CustomPainter` とタッチ操作を担当する。原稿・検索・文字数の走査では隠しディレクトリを除外し、Git では相関図 JSON を作業ツリーの一部として扱う。
 - **同期容量（`lib/github/git_transfer_size.dart`）**ではローカル変更ファイルと同期時の差分から容量を計測し、Git 履歴 UI で集計・表示する。fast-forward 完了時は Git 履歴画面が作品セッションへ通知する。
 
 ## Git と認証
@@ -30,13 +30,13 @@ Git インターフェース（`lib/github/git_history.dart`, `git_cloner.dart`,
 
 ## デバイスフローの実装
 
-GitHub の認証とアクセス可能なリポジトリの列挙は `GitHubConnection` に集約する。Flutter の `http` で通信し、承認ページは `url_launcher` でシステムブラウザーに開く。Android での資格情報の保管には `flutter_secure_storage` を使う。クライアント ID はビルド設定から受け取り、トークンと有効期限は端末に保持する。期限が近いときは次のリポジトリ一覧取得前に更新する。デバイスフローで取得したトークンの更新にはクライアントシークレットが不要である。 [トークンの更新](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)
+GitHub の認証とアクセス可能なリポジトリの列挙は `GitHubConnection` に集約する。Flutter の `http` で通信し、承認ページは `url_launcher` でシステムブラウザーに開く。Android での資格情報の保管には `flutter_secure_storage` を使い、Keystore 例外や破損データ時は安全に再連携例外へ変換する。クライアント ID はビルド設定から受け取り、トークンと有効期限は端末に保持する。期限が近いときは次のリポジトリ一覧取得前に single-flight で 1 回だけ更新し、切断や再サインインをまたぐ古い更新結果の上書きを防ぐ。デバイスフローで取得したトークンの更新にはクライアントシークレットが不要である。 [トークンの更新](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)
 
 リポジトリ一覧は GitHub App のインストールと、各インストールでユーザーに許可されたリポジトリをページ単位で取得する。 [インストール用 REST API](https://docs.github.com/en/rest/apps/installations)
 
 ## Android でのネイティブ Git 実装
 
-Dart の `GitCloner`・`GitHistory`・`GitSyncCoordinator` を Android の MethodChannel と JNI（`AndroidGitHistory.kt`, `git_bridge.c`, `git_history.c`, `git_sync.c`）で実装する。libgit2 1.9.7 と Mbed TLS 3.6.8 を静的リンクし、認証トークンは GitHub HTTPS 接続の認証コールバックに渡し、リモート URL には含めない。端末が信頼する CA で証明書を検証し、HTTP リダイレクトを無効にする。依存ライブラリのライセンスは APK の `assets/licenses` に同梱する。
+Dart の `GitCloner`・`GitHistory`・`GitSyncCoordinator` を Android の MethodChannel と JNI（`AndroidGitHistory.kt`, `git_bridge.c`, `git_history.c`, `git_sync.c`）で実装する。libgit2 1.9.7 と Mbed TLS 3.6.8 を静的リンクし、認証トークンは GitHub HTTPS 接続の認証コールバックに渡し、リモート URL には含めない。端末が信頼する最新の CA 証明書で検証し、HTTP リダイレクトを無効にする。Debug ビルド限定で `AndroidGitDebugLog` から操作名・マップ済みコード・例外クラス名・libgit2 の数値コード（`rc` / `klass`）のみを `Log.e` へ出力し、トークンや URL・生エラーメッセージは記録しない。依存ライブラリのライセンスは APK の `assets/licenses` に同梱する。
 
 `log`（`novellog_git_log`）は HEAD から `git_revwalk` で既定 50 件（上限 500 件）のコミットを取得し、`diff`（`novellog_git_diff`）は指定コミット対第 1 親（または HEAD 対作業ツリー）の行単位差分をファイル数（200）・行数（2000）・バイト数（512 KB）の上限とバイナリ判定付きで返す。対応プラットフォーム（Windows・iOS）追加時は同じ Dart インターフェースを使い、FFI を含む接続方法を再検討する。Git オブジェクト形式 SHA-256 には libgit2 の実験的オプションを有効にしている。 [libgit2 1.9.7](https://github.com/libgit2/libgit2/releases/tag/v1.9.7)
 

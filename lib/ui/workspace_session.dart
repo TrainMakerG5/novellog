@@ -8,6 +8,7 @@ import '../design/app_preferences.dart';
 import '../editor.dart';
 import '../graph/graph_repository.dart';
 import '../local_library.dart';
+import '../project/project_config.dart';
 
 typedef ResolvedDraft = ({
   Directory project,
@@ -127,6 +128,13 @@ class WorkspaceSession extends ChangeNotifier {
       activeFile = _movedFile(oldEntity, newEntity, file, isDirectory);
     }
     try {
+      if (isDirectory) {
+        try {
+          ProjectConfig.updateDirectoriesOnMove(project, oldPath, newPath);
+        } on ProjectConfigException {
+          // 作品設定の追従失敗でフォルダ移動自体の反映を妨げません。
+        }
+      }
       const GraphRepository().updateLinkedPathsOnMove(
         project,
         oldPath,

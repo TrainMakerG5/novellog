@@ -72,6 +72,7 @@ class _ProjectWorkspacePageState extends State<ProjectWorkspacePage> {
   final _characters = GlobalKey<CharactersTabPageState>();
   final _materials = GlobalKey<MaterialsTabPageState>();
   late final WorkspaceSession _session;
+  late final Listenable _workspaceListenable;
   late final AppLifecycleListener _lifecycle;
   late _WorkspaceTab _tab;
   bool _focusMode = false;
@@ -94,6 +95,7 @@ class _ProjectWorkspacePageState extends State<ProjectWorkspacePage> {
       project: _project,
       preferences: _preferences,
     );
+    _workspaceListenable = Listenable.merge([_session, _preferences]);
     final initial = widget.initialDraft;
     if (initial != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -103,11 +105,15 @@ class _ProjectWorkspacePageState extends State<ProjectWorkspacePage> {
     }
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
-        if (_session.editorHandle.isComposing ||
-            state == AppLifecycleState.resumed) {
+        if (!mounted || state == AppLifecycleState.resumed) {
           return;
         }
-        showStorageError(context, () => _session.flushActiveDraft());
+        showStorageError(context, () {
+          if (!_session.editorHandle.isComposing) {
+            _session.flushActiveDraft();
+          }
+          _characters.currentState?.flush();
+        });
       },
     );
   }
@@ -348,7 +354,7 @@ class _ProjectWorkspacePageState extends State<ProjectWorkspacePage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_session, _preferences]),
+      listenable: _workspaceListenable,
       builder: (context, _) {
         final wide = MediaQuery.sizeOf(context).width >= 600;
         final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;

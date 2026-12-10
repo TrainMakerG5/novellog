@@ -359,4 +359,33 @@ void main() {
     );
     expect(blockingFile.readAsStringSync(), '既存ファイル');
   });
+
+  test('親プロジェクトが削除済みの原稿を復元しても孤立プロジェクトを生成せず拒否する', () {
+    final draft = library.createDraft(project, '序章.md')
+      ..writeAsStringSync('霧の朝');
+    library.trash(draft);
+    final draftTrash = library.trashItems().single;
+
+    library.trashProject(project);
+    expect(library.projects(), isEmpty);
+
+    expect(
+      () => library.restoreTrashItem(draftTrash),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(library.projects(), isEmpty);
+  });
+
+  test('ごみ箱メタデータ保存失敗時は原稿を元の場所へロールバックして保護する', () {
+    final draft = library.createDraft(project, '大切な原稿.md')
+      ..writeAsStringSync('消えてはいけない本文');
+    // trash_metadata.json の場所に同名ディレクトリを置いてメタデータ書き込みを失敗させます。
+    Directory(
+      p.join(root.path, 'trash_metadata.json'),
+    ).createSync(recursive: true);
+
+    expect(() => library.trash(draft), throwsA(isA<FileSystemException>()));
+    expect(draft.existsSync(), isTrue);
+    expect(draft.readAsStringSync(), '消えてはいけない本文');
+  });
 }

@@ -82,6 +82,7 @@ class DraftEditor extends StatefulWidget {
     this.initialScrollOffset,
     this.onSessionPositionChanged,
     this.onFocusModeChanged,
+    this.onFileSwitchBlocked,
     this.handle,
   });
 
@@ -137,6 +138,9 @@ class DraftEditor extends StatefulWidget {
   /// 集中モードの有効・無効が切り替わった際に通知するコールバックです。
   final ValueChanged<bool>? onFocusModeChanged;
 
+  /// 非埋め込み時に保存失敗や IME 変換中でファイル切替を保留した際に理由を通知します。
+  final ValueChanged<String>? onFileSwitchBlocked;
+
   /// ワークスペース側から `flushNow` や `reloadFromDisk` を呼び出すためのハンドルです。
   final DraftEditorHandle? handle;
 
@@ -161,6 +165,10 @@ class DraftEditorState extends State<DraftEditor> {
   bool _showingExitDialog = false;
   bool _isFocusMode = false;
   bool _isSidePanelOpen = false;
+  bool _hasPendingWidgetSwitch = false;
+  late String _activeFileName;
+  String? _activeProjectTitle;
+  String? _activeContextLabel;
   int _lastReportedCursor = -1;
   double _lastReportedScroll = -1.0;
 
@@ -205,6 +213,7 @@ class DraftEditorState extends State<DraftEditor> {
   @override
   void initState() {
     super.initState();
+    _applyWidgetMetadata();
     widget.handle?._attach(this);
     _syncOwnedPreferences();
 
@@ -252,14 +261,46 @@ class DraftEditorState extends State<DraftEditor> {
         !identical(oldWidget.library, widget.library)) {
       _syncOwnedPreferences();
     }
-    if (!widget.embedded && oldWidget.fileName != widget.fileName) {
-      _editor.flush();
-      _replaceEditorBuffer(
-        widget.draft,
-        targetCursorOffset: widget.initialCursorOffset ?? 0,
-        targetScrollOffset: widget.initialScrollOffset ?? 0.0,
-      );
+    if (widget.embedded) {
+      _hasPendingWidgetSwitch = false;
+      _applyWidgetMetadata();
+      return;
     }
+    if (_activeFileName != widget.fileName) {
+      if (_editor.isComposing || !_editor.flush()) {
+        _hasPendingWidgetSwitch = true;
+        final reason = _editor.isComposing
+            ? '入力を確定してから原稿を切り替えてください。'
+            : (_editor.errorMessage ?? '変更を保存できなかったため原稿を切り替えられませんでした。');
+        _notifyFileSwitchBlocked(reason);
+      } else {
+        _hasPendingWidgetSwitch = false;
+        _applyWidgetMetadata();
+        _replaceEditorBuffer(
+          widget.draft,
+          targetCursorOffset: widget.initialCursorOffset ?? 0,
+          targetScrollOffset: widget.initialScrollOffset ?? 0.0,
+        );
+      }
+    } else {
+      _hasPendingWidgetSwitch = false;
+      _applyWidgetMetadata();
+    }
+  }
+
+  void _applyWidgetMetadata() {
+    _activeFileName = widget.fileName;
+    _activeProjectTitle = widget.projectTitle;
+    _activeContextLabel = widget.contextLabel;
+  }
+
+  void _notifyFileSwitchBlocked(String reason) {
+    final callback = widget.onFileSwitchBlocked;
+    if (callback == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      callback(reason);
+    });
   }
 
   void _syncOwnedPreferences() {
@@ -305,6 +346,20 @@ class DraftEditorState extends State<DraftEditor> {
   bool flushNow() {
     final ok = _editor.flush();
     _reportSessionPosition(force: true);
+    if (ok &&
+        !_editor.isComposing &&
+        _hasPendingWidgetSwitch &&
+        !widget.embedded) {
+      _hasPendingWidgetSwitch = false;
+      if (_activeFileName != widget.fileName) {
+        _applyWidgetMetadata();
+        _replaceEditorBuffer(
+          widget.draft,
+          targetCursorOffset: widget.initialCursorOffset ?? 0,
+          targetScrollOffset: widget.initialScrollOffset ?? 0.0,
+        );
+      }
+    }
     return ok;
   }
 
@@ -370,12 +425,20 @@ class DraftEditorState extends State<DraftEditor> {
     callback(cursor, scroll);
   }
 
-  void _updatePreferences(AppPreferences next) {
+  void _updatePreferences(AppPreferences next, {bool persist = true}) {
     final controller = _effectivePreferencesController;
     if (controller != null) {
-      controller.update(next);
+      controller.update(next, persist: persist);
     } else {
       setState(() => _inMemoryPreferences = next);
+    }
+  }
+
+  void _flushPreferences() {
+    try {
+      _effectivePreferencesController?.flush();
+    } on Object {
+      // クイック設定シート終了時の保存失敗で破棄処理を中断しません。
     }
   }
 
@@ -509,7 +572,7 @@ class DraftEditorState extends State<DraftEditor> {
         await Navigator.of(context).push<void>(
           MaterialPageRoute(
             builder: (_) => PreviewPage(
-              title: _displayTitle(widget.fileName),
+              title: _displayTitle(_activeFileName),
               text: text,
               fontFamily: prefs.editorFontFamily.fontFamily,
               initialFontSizeValue: prefs.editorFontSize,
@@ -530,10 +593,10 @@ class DraftEditorState extends State<DraftEditor> {
         await Navigator.of(context).push<void>(
           MaterialPageRoute(
             builder: (_) => ExportPage(
-              title: _displayTitle(widget.fileName),
+              title: _displayTitle(_activeFileName),
               text: text,
               targetDirectory: exportDir,
-              suggestedFileName: p.basename(widget.fileName),
+              suggestedFileName: p.basename(_activeFileName),
             ),
           ),
         );
@@ -556,20 +619,22 @@ class DraftEditorState extends State<DraftEditor> {
             builder: (context, _) => _TypographyQuickSheet(
               preferences: controller.preferences,
               onChanged: _updatePreferences,
+              onChangeEnd: _flushPreferences,
             ),
           );
         }
         return StatefulBuilder(
           builder: (context, setModalState) => _TypographyQuickSheet(
             preferences: _inMemoryPreferences,
-            onChanged: (next) {
-              _updatePreferences(next);
+            onChanged: (next, {bool persist = true}) {
+              _updatePreferences(next, persist: persist);
               setModalState(() {});
             },
+            onChangeEnd: _flushPreferences,
           ),
         );
       },
-    );
+    ).whenComplete(_flushPreferences);
   }
 
   Future<void> _showDraftInfoSheet() {
@@ -606,13 +671,13 @@ class DraftEditorState extends State<DraftEditor> {
                   children: [
                     _InfoRow(
                       label: 'タイトル',
-                      value: _displayTitle(widget.fileName),
+                      value: _displayTitle(_activeFileName),
                     ),
                     Divider(
                       height: tokens.spacing.lg,
                       color: tokens.hairlineBorder,
                     ),
-                    _InfoRow(label: 'ファイル名', value: widget.fileName),
+                    _InfoRow(label: 'ファイル名', value: _activeFileName),
                     if (breadcrumb.isNotEmpty) ...[
                       Divider(
                         height: tokens.spacing.lg,
@@ -663,7 +728,7 @@ class DraftEditorState extends State<DraftEditor> {
 
   String _buildBreadcrumb() {
     final parts = <String>[];
-    final explicitProject = widget.projectTitle?.trim();
+    final explicitProject = _activeProjectTitle?.trim();
     if (explicitProject != null && explicitProject.isNotEmpty) {
       parts.add(explicitProject);
     } else if (widget.project != null) {
@@ -673,11 +738,11 @@ class DraftEditorState extends State<DraftEditor> {
       }
     }
 
-    final explicitContext = widget.contextLabel?.trim();
+    final explicitContext = _activeContextLabel?.trim();
     if (explicitContext != null && explicitContext.isNotEmpty) {
       parts.add(explicitContext);
     } else {
-      final dir = p.dirname(widget.fileName);
+      final dir = p.dirname(_activeFileName);
       if (dir != '.' && dir.isNotEmpty) {
         parts.add(dir.replaceAll('\\', '/'));
       }
@@ -726,221 +791,219 @@ class DraftEditorState extends State<DraftEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final listenables = <Listenable>[
-      _editor,
-      if (_effectivePreferencesController != null)
-        _effectivePreferencesController!,
-    ];
+    final prefsController = _effectivePreferencesController;
+    if (prefsController != null) {
+      return ListenableBuilder(
+        listenable: prefsController,
+        builder: (context, _) => _buildScaffold(context),
+      );
+    }
+    return _buildScaffold(context);
+  }
 
-    return ListenableBuilder(
-      listenable: Listenable.merge(listenables),
-      builder: (context, _) {
-        final theme = Theme.of(context);
-        final tokens = NovellogTokens.of(context);
-        final prefs = _currentPreferences;
-        final screenWidth = MediaQuery.sizeOf(context).width;
-        final isWideScreen = screenWidth >= 600;
-        final isKeyboardVisible =
-            widget.keyboardVisible ??
-            MediaQuery.viewInsetsOf(context).bottom > 0;
-        final showSplitPanel =
-            isWideScreen && _isSidePanelOpen && _canBuildSplitPanel;
-        final splitPanelWidth = (screenWidth * 0.4).clamp(260.0, 420.0);
+  Widget _buildScaffold(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = NovellogTokens.of(context);
+    final prefs = _currentPreferences;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isWideScreen = screenWidth >= 600;
+    final isKeyboardVisible =
+        widget.keyboardVisible ?? MediaQuery.viewInsetsOf(context).bottom > 0;
+    final showSplitPanel =
+        isWideScreen && _isSidePanelOpen && _canBuildSplitPanel;
+    final splitPanelWidth = (screenWidth * 0.4).clamp(260.0, 420.0);
 
-        final enabledMarkupItems = prefs.enabledMarkupTools;
-        return PopScope(
-          canPop: widget.embedded,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && !widget.embedded) _back();
-          },
-          child: Scaffold(
-            backgroundColor: tokens.editorCanvas,
-            body: SafeArea(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: ColoredBox(
-                      color: tokens.editorCanvas,
-                      child: Stack(
+    final enabledMarkupItems = prefs.enabledMarkupTools;
+    return PopScope(
+      canPop: widget.embedded,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !widget.embedded) _back();
+      },
+      child: Scaffold(
+        backgroundColor: tokens.editorCanvas,
+        body: SafeArea(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: ColoredBox(
+                  color: tokens.editorCanvas,
+                  child: Stack(
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              // 1. スリムヘッダー（集中モード時は高さを 0 に折りたたみます）
-                              AnimatedSize(
-                                duration: const Duration(milliseconds: 180),
-                                curve: Curves.easeOutCubic,
-                                alignment: Alignment.topCenter,
-                                child: _isFocusMode
-                                    ? const SizedBox.shrink()
-                                    : _buildHeader(
-                                        context: context,
-                                        tokens: tokens,
-                                        isKeyboardVisible: isKeyboardVisible,
-                                        isWideScreen: isWideScreen,
-                                        screenWidth: screenWidth,
-                                      ),
-                              ),
-                              // 2. 保存エラー詳細バナー
-                              AnimatedSize(
-                                duration: const Duration(milliseconds: 180),
-                                curve: Curves.easeOutCubic,
-                                child:
-                                    (!_isFocusMode &&
-                                        _editor.hasSaveError &&
-                                        _editor.errorMessage != null)
-                                    ? Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          12,
-                                          8,
-                                          12,
-                                          4,
-                                        ),
-                                        child: NovellogErrorBanner(
-                                          message: _editor.errorMessage!,
-                                        ),
-                                      )
-                                    : const SizedBox.shrink(),
-                              ),
-                              // 3. 本文エディタ領域（常に同一のツリー深度・スロットを維持して IME とカーソルを保護します）
-                              Expanded(
-                                child: Align(
-                                  alignment: Alignment.topCenter,
-                                  child: ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      maxWidth: prefs.editorMaxWidth,
+                          // 1. スリムヘッダー（編集状態に依存する領域のみ _editor で再描画します）
+                          ListenableBuilder(
+                            listenable: _editor,
+                            builder: (context, _) => AnimatedSize(
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOutCubic,
+                              alignment: Alignment.topCenter,
+                              child: _isFocusMode
+                                  ? const SizedBox.shrink()
+                                  : _buildHeader(
+                                      context: context,
+                                      tokens: tokens,
+                                      isKeyboardVisible: isKeyboardVisible,
+                                      isWideScreen: isWideScreen,
+                                      screenWidth: screenWidth,
                                     ),
-                                    child: TextSelectionTheme(
-                                      data: TextSelectionTheme.of(context)
-                                          .copyWith(
-                                            selectionColor:
-                                                tokens.editorSelection,
-                                          ),
-                                      child: Scrollbar(
-                                        controller: _scrollController,
-                                        child: TextField(
-                                          key: const ValueKey<String>(
-                                            'draft_editor_text_field',
-                                          ),
-                                          controller: _textController,
-                                          focusNode: _focusNode,
-                                          undoController: _undoController,
-                                          scrollController: _scrollController,
-                                          maxLines: null,
-                                          expands: true,
-                                          textAlignVertical:
-                                              TextAlignVertical.top,
-                                          keyboardType: TextInputType.multiline,
-                                          cursorColor:
-                                              theme.colorScheme.primary,
-                                          style: TextStyle(
-                                            fontFamily: prefs
-                                                .editorFontFamily
-                                                .fontFamily,
-                                            fontSize: prefs.editorFontSize,
-                                            height: prefs.editorLineHeight,
-                                            color: tokens.editorText,
-                                          ),
-                                          decoration: InputDecoration(
-                                            border: InputBorder.none,
-                                            enabledBorder: InputBorder.none,
-                                            focusedBorder: InputBorder.none,
-                                            filled: false,
-                                            contentPadding: EdgeInsets.fromLTRB(
-                                              prefs
-                                                  .editorHorizontalMargin
-                                                  .horizontalPadding,
-                                              _isFocusMode ? 28 : 14,
-                                              prefs
-                                                  .editorHorizontalMargin
-                                                  .horizontalPadding,
-                                              48,
-                                            ),
-                                            hintText: '本文を書く',
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              // 4. 1 行横スクロール記号補助バー
-                              AnimatedSize(
-                                duration: const Duration(milliseconds: 180),
-                                curve: Curves.easeOutCubic,
-                                alignment: Alignment.bottomCenter,
-                                child:
-                                    (_isFocusMode || enabledMarkupItems.isEmpty)
-                                    ? const SizedBox.shrink()
-                                    : Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          Divider(
-                                            height: 1,
-                                            color: tokens.hairlineBorder,
-                                          ),
-                                          NovelMarkupToolbar(
-                                            controller: _textController,
-                                            items: enabledMarkupItems,
-                                            isComposing: _editor.isComposing,
-                                            initiallyExpanded: true,
-                                          ),
-                                        ],
-                                      ),
-                              ),
-                              // 5. 下部ステータス行（キーボード表示中および集中モード時は 0 高さに統合します）
-                              AnimatedSize(
-                                duration: const Duration(milliseconds: 180),
-                                curve: Curves.easeOutCubic,
-                                alignment: Alignment.bottomCenter,
-                                child: (_isFocusMode || isKeyboardVisible)
-                                    ? const SizedBox.shrink()
-                                    : _buildBottomStatusBar(context, tokens),
-                              ),
-                            ],
+                            ),
                           ),
-                          // 集中モード時の控えめな解除ボタン（フォーカスと IME を奪いません）
-                          if (_isFocusMode)
-                            Positioned(
-                              top: 8,
-                              right: 12,
-                              child: TextFieldTapRegion(
-                                child: ExcludeFocus(
-                                  child: _buildFocusModeExitChip(
-                                    context,
-                                    tokens,
+                          // 2. 保存エラー詳細バナー
+                          ListenableBuilder(
+                            listenable: _editor,
+                            builder: (context, _) => AnimatedSize(
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOutCubic,
+                              child:
+                                  (!_isFocusMode &&
+                                      _editor.hasSaveError &&
+                                      _editor.errorMessage != null)
+                                  ? Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        12,
+                                        8,
+                                        12,
+                                        4,
+                                      ),
+                                      child: NovellogErrorBanner(
+                                        message: _editor.errorMessage!,
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ),
+                          // 3. 本文エディタ領域（常に同一のツリー深度・スロットを維持して IME とカーソルを保護します）
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.topCenter,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: prefs.editorMaxWidth,
+                                ),
+                                child: TextSelectionTheme(
+                                  data: TextSelectionTheme.of(context).copyWith(
+                                    selectionColor: tokens.editorSelection,
+                                  ),
+                                  child: Scrollbar(
+                                    controller: _scrollController,
+                                    child: TextField(
+                                      key: const ValueKey<String>(
+                                        'draft_editor_text_field',
+                                      ),
+                                      controller: _textController,
+                                      focusNode: _focusNode,
+                                      undoController: _undoController,
+                                      scrollController: _scrollController,
+                                      maxLines: null,
+                                      expands: true,
+                                      textAlignVertical: TextAlignVertical.top,
+                                      keyboardType: TextInputType.multiline,
+                                      cursorColor: theme.colorScheme.primary,
+                                      style: TextStyle(
+                                        fontFamily:
+                                            prefs.editorFontFamily.fontFamily,
+                                        fontSize: prefs.editorFontSize,
+                                        height: prefs.editorLineHeight,
+                                        color: tokens.editorText,
+                                      ),
+                                      decoration: InputDecoration(
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
+                                        filled: false,
+                                        contentPadding: EdgeInsets.fromLTRB(
+                                          prefs
+                                              .editorHorizontalMargin
+                                              .horizontalPadding,
+                                          _isFocusMode ? 28 : 14,
+                                          prefs
+                                              .editorHorizontalMargin
+                                              .horizontalPadding,
+                                          48,
+                                        ),
+                                        hintText: '本文を書く',
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
+                          ),
+                          // 4. 1 行横スクロール記号補助バー（IME 変換状態は _textController を直接監視します）
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.bottomCenter,
+                            child: (_isFocusMode || enabledMarkupItems.isEmpty)
+                                ? const SizedBox.shrink()
+                                : Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Divider(
+                                        height: 1,
+                                        color: tokens.hairlineBorder,
+                                      ),
+                                      NovelMarkupToolbar(
+                                        controller: _textController,
+                                        items: enabledMarkupItems,
+                                        initiallyExpanded: true,
+                                      ),
+                                    ],
+                                  ),
+                          ),
+                          // 5. 下部ステータス行（キーボード表示中および集中モード時は 0 高さに統合します）
+                          ListenableBuilder(
+                            listenable: _editor,
+                            builder: (context, _) => AnimatedSize(
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOutCubic,
+                              alignment: Alignment.bottomCenter,
+                              child: (_isFocusMode || isKeyboardVisible)
+                                  ? const SizedBox.shrink()
+                                  : _buildBottomStatusBar(context, tokens),
+                            ),
+                          ),
                         ],
                       ),
-                    ),
+                      // 集中モード時の控えめな解除ボタン（フォーカスと IME を奪いません）
+                      if (_isFocusMode)
+                        Positioned(
+                          top: 8,
+                          right: 12,
+                          child: TextFieldTapRegion(
+                            child: ExcludeFocus(
+                              child: _buildFocusModeExitChip(context, tokens),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                  // 大画面 Split View サイドパネル
-                  if (showSplitPanel) ...[
-                    VerticalDivider(
-                      width: 1,
-                      thickness: 1,
-                      color: tokens.hairlineBorder,
-                    ),
-                    SizedBox(
-                      width: splitPanelWidth,
-                      child: ColoredBox(
-                        color: tokens.cardSurface,
-                        child: _buildSplitSidePanel(context, tokens),
-                      ),
-                    ),
-                  ],
-                ],
+                ),
               ),
-            ),
+              // 大画面 Split View サイドパネル（キー入力による再ビルドから分離します）
+              if (showSplitPanel) ...[
+                VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  color: tokens.hairlineBorder,
+                ),
+                SizedBox(
+                  width: splitPanelWidth,
+                  child: ColoredBox(
+                    color: tokens.cardSurface,
+                    child: _buildSplitSidePanel(context, tokens),
+                  ),
+                ),
+              ],
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
@@ -952,7 +1015,7 @@ class DraftEditorState extends State<DraftEditor> {
     required double screenWidth,
   }) {
     final theme = Theme.of(context);
-    final title = _displayTitle(widget.fileName);
+    final title = _displayTitle(_activeFileName);
     final breadcrumb = _buildBreadcrumb();
     final showBackButton = !widget.embedded || widget.onBackToShelf != null;
     final showInlineQuickActions = screenWidth >= 380;
@@ -1342,10 +1405,12 @@ class _TypographyQuickSheet extends StatelessWidget {
   const _TypographyQuickSheet({
     required this.preferences,
     required this.onChanged,
+    required this.onChangeEnd,
   });
 
   final AppPreferences preferences;
-  final ValueChanged<AppPreferences> onChanged;
+  final void Function(AppPreferences next, {bool persist}) onChanged;
+  final VoidCallback onChangeEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -1420,8 +1485,11 @@ class _TypographyQuickSheet extends StatelessWidget {
             max: AppPreferences.maxEditorFontSize,
             divisions: 22,
             label: '${preferences.editorFontSize.toStringAsFixed(1)} pt',
-            onChanged: (value) =>
-                onChanged(preferences.copyWith(editorFontSize: value)),
+            onChanged: (value) => onChanged(
+              preferences.copyWith(editorFontSize: value),
+              persist: false,
+            ),
+            onChangeEnd: (_) => onChangeEnd(),
           ),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1439,8 +1507,11 @@ class _TypographyQuickSheet extends StatelessWidget {
             max: AppPreferences.maxEditorLineHeight,
             divisions: 16,
             label: preferences.editorLineHeight.toStringAsFixed(2),
-            onChanged: (value) =>
-                onChanged(preferences.copyWith(editorLineHeight: value)),
+            onChanged: (value) => onChanged(
+              preferences.copyWith(editorLineHeight: value),
+              persist: false,
+            ),
+            onChangeEnd: (_) => onChangeEnd(),
           ),
           SizedBox(height: tokens.spacing.xs),
           Text('左右の余白', style: theme.textTheme.labelLarge),
@@ -1476,8 +1547,11 @@ class _TypographyQuickSheet extends StatelessWidget {
             max: AppPreferences.maxEditorMaxWidth,
             divisions: 13,
             label: '${preferences.editorMaxWidth.round()} dp',
-            onChanged: (value) =>
-                onChanged(preferences.copyWith(editorMaxWidth: value)),
+            onChanged: (value) => onChanged(
+              preferences.copyWith(editorMaxWidth: value),
+              persist: false,
+            ),
+            onChangeEnd: (_) => onChangeEnd(),
           ),
         ],
       ),

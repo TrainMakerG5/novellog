@@ -8,6 +8,7 @@ UI 刷新では次のテストを追加した。既存の作品作成、ごみ�
 
 - `test/workspace_navigation_test.dart` で初回テーマ確定・スキップ、再開位置、削除済み原稿、4 タブの状態保持と即時保存、キーボード・集中モード、ファイル変更・同期後の再読み込みと資料リンク、更新ファイル容量を確認する。320×568、390×844、844×390、1024×768 と文字倍率 1.8 で全タブを開く。
 - `test/relationship_graph_widget_test.dart` で空状態、白紙と既存人物からの作成、閲覧／編集、ノード追加と 2 タップ接続、Undo/Redo、1 ホップ絞り込み、人物一覧の切替を確認する。
+- Issue #5（V2.0 レビュー改善）および追加監査の回帰テストとして、`test/widget_test.dart`（非埋め込み `DraftEditor` の保存失敗時ファイル切替保留と再試行、文字入力時の Split View サイドパネル非再ビルド、破損 `.novellog.json` 時の `ProjectSettingsPage` 保存抑止）、`test/design_settings_test.dart`（`themeListenable` 分離・`NovellogThemeCache`・`persist: false` と `flush()` の I/O 抑制）、`test/relationship_graph_repository_test.dart`（単一通知・派生ビューキャッシュ・フラッシュ契約）、`test/github_connection_test.dart`（並列トークン更新の single-flight 化・破損セッション保護）、`test/project_config_test.dart`（フォルダ移動時の役割パス追従）、`test/local_library_test.dart`（親作品不在時の孤立プロジェクト生成防止）を追加した。
 
 ## Android 実機の確認手順
 

@@ -707,6 +707,80 @@ void main() {
       expect(controller.saveErrorMessage, isNotEmpty);
     },
   );
+
+  test(
+    'GraphEditorController は addNode / completeConnection で単一通知し、派生ビューキャッシュとフラッシュ契約を守る',
+    () {
+      final initial = repository.createGraph(project, '最適化テスト');
+      final controller = GraphEditorController(
+        project: project,
+        repository: repository,
+        initialGraph: initial,
+        initialLayout: repository.loadLayout(project, initial.id),
+        autoSaveDelay: const Duration(seconds: 30),
+      );
+      addTearDown(() {
+        controller.discardPendingChanges();
+        controller.dispose();
+      });
+
+      var notifyCount = 0;
+      controller.addListener(() => notifyCount++);
+
+      final n1 = controller.addNode(label: '朝霧 蓮', x: 0, y: 0);
+      expect(notifyCount, 1);
+      expect(controller.selectedNodeId, n1.id);
+
+      final n2 = controller.addNode(label: '水無瀬 葵', x: 100, y: 0);
+      expect(notifyCount, 2);
+
+      controller.startConnection(n1.id);
+      notifyCount = 0;
+      final edge = controller.completeConnection(n2.id, label: '友人');
+      expect(edge, isNotNull);
+      expect(notifyCount, 1);
+      expect(controller.selectedEdgeId, edge!.id);
+      expect(controller.connectingFromNodeId, isNull);
+
+      // 同一状態では visibleNodes / visibleEdges / searchMatchedNodes がキャッシュ参照を返します。
+      controller.setSearchQuery('朝霧');
+      final vNodes1 = controller.visibleNodes;
+      final vNodes2 = controller.visibleNodes;
+      final vEdges1 = controller.visibleEdges;
+      final vEdges2 = controller.visibleEdges;
+      final matched1 = controller.searchMatchedNodes;
+      final matched2 = controller.searchMatchedNodes;
+      expect(identical(vNodes1, vNodes2), isTrue);
+      expect(identical(vEdges1, vEdges2), isTrue);
+      expect(identical(matched1, matched2), isTrue);
+      expect(matched1.map((n) => n.id), [n1.id]);
+
+      // 検索語のみ変更した場合は visibleNodes キャッシュを保ちつつ searchMatchedNodes を更新します。
+      controller.setSearchQuery('水無瀬');
+      expect(identical(vNodes1, controller.visibleNodes), isTrue);
+      expect(controller.searchMatchedNodes.map((n) => n.id), [n2.id]);
+
+      // 未フラッシュタイマーが残ったままの replaceActiveGraph はアサーションで検出されます。
+      expect(controller.hasPendingAutoSave, isTrue);
+      final second = repository.createGraph(project, '別図');
+      expect(
+        () => controller.replaceActiveGraph(
+          second,
+          repository.loadLayout(project, second.id),
+        ),
+        throwsAssertionError,
+      );
+
+      // flush() 後は安全に差し替えできます。
+      expect(controller.flush(), isTrue);
+      expect(controller.hasPendingAutoSave, isFalse);
+      controller.replaceActiveGraph(
+        second,
+        repository.loadLayout(project, second.id),
+      );
+      expect(controller.graph.id, second.id);
+    },
+  );
 }
 
 bool _createLink(Link link, String target) {

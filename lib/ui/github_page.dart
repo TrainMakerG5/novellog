@@ -79,7 +79,11 @@ class _GitHubPageState extends State<GitHubPage> {
       final login = await _connection.finishSignIn(
         code,
         cancelled: cancelled,
-        onAuthorized: () => setState(() => _deviceCode = null),
+        onAuthorized: () {
+          if (!cancelled()) {
+            setState(() => _deviceCode = null);
+          }
+        },
       );
       if (!cancelled()) setState(() => _login = login);
     }, stillCurrent: () => !cancelled());

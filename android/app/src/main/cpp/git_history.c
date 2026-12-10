@@ -55,6 +55,8 @@ static int open_verified_repo(git_repository **out, const char *path)
             trailing_separator ? "" : "/") ||
         !has_directory_suffix(git_repository_path(*out), path,
             trailing_separator ? ".git/" : "/.git/")) {
+        git_repository_free(*out);
+        *out = NULL;
         return NOVELLOG_HISTORY_FAILED;
     }
     return NOVELLOG_HISTORY_OK;
@@ -165,6 +167,8 @@ int novellog_git_review(const char *path, novellog_history_report report, void *
     if (result == NOVELLOG_HISTORY_OK) {
         report(git_reference_name(snapshot.head), snapshot.head_id, snapshot.tree_id,
             snapshot.changes, payload);
+    } else {
+        novellog_git_record_last_error_if_unset();
     }
     free_snapshot(&snapshot);
     git_libgit2_shutdown();
@@ -214,13 +218,26 @@ int novellog_git_commit(
         git_commit_create(&commit, snapshot.repo, NULL, signature, signature,
             NULL, message, snapshot.candidate, 1, parents) < 0 ||
         git_transaction_set_target(transaction, branch, &commit, signature, "commit: Novellog") < 0 ||
-        git_index_write(snapshot.index) < 0 ||
-        git_transaction_commit(transaction) < 0) {
+        git_index_write(snapshot.index) < 0) {
+        goto done;
+    }
+    if (git_transaction_commit(transaction) < 0) {
+        /* トランザクション確定に失敗した場合はインデックスを親ツリーへ戻します。 */
+        git_tree *parent_tree = NULL;
+        if (git_commit_tree(&parent_tree, snapshot.parent) == 0) {
+            if (git_index_read_tree(snapshot.index, parent_tree) == 0) {
+                git_index_write(snapshot.index);
+            }
+            git_tree_free(parent_tree);
+        }
         goto done;
     }
     result = NOVELLOG_HISTORY_OK;
 
 done:
+    if (result != NOVELLOG_HISTORY_OK) {
+        novellog_git_record_last_error_if_unset();
+    }
     git_transaction_free(transaction);
     git_reference_free(locked_head);
     git_signature_free(signature);
@@ -288,6 +305,9 @@ int novellog_git_log(
     result = NOVELLOG_HISTORY_OK;
 
 done:
+    if (result != NOVELLOG_HISTORY_OK) {
+        novellog_git_record_last_error_if_unset();
+    }
     git_commit_free(commit);
     git_revwalk_free(walk);
     git_reference_free(head);
@@ -482,6 +502,9 @@ int novellog_git_diff(
     result = NOVELLOG_HISTORY_OK;
 
 done:
+    if (result != NOVELLOG_HISTORY_OK) {
+        novellog_git_record_last_error_if_unset();
+    }
     git_patch_free(patch);
     git_diff_free(diff);
     git_odb_free(odb);

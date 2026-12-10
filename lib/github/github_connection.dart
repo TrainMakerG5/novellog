@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
@@ -89,6 +90,8 @@ class GitHubConnection {
   final FlutterSecureStorage _storage;
   final DateTime Function() _now;
   final Future<void> Function(Duration) _delay;
+  Future<_Session>? _refreshingSession;
+  int _sessionGeneration = 0;
 
   /// クライアント ID が設定されているかどうかを返します。
   bool get isConfigured => clientId.isNotEmpty;
@@ -98,7 +101,17 @@ class GitHubConnection {
   Future<String?> connectedLogin() async => (await _load())?.login;
 
   /// 保存されている GitHub 連携セッションを削除します。
-  Future<void> disconnect() => _storage.delete(key: _key);
+  Future<void> disconnect() async {
+    _sessionGeneration++;
+    _refreshingSession = null;
+    try {
+      await _storage.delete(key: _key);
+    } on PlatformException {
+      throw const GitHubException('端末の認証情報を削除できませんでした。');
+    } on MissingPluginException {
+      throw const GitHubException('この環境では認証情報の削除を利用できません。');
+    }
+  }
 
   /// デバイスフローによるサインインを開始し、認証コード情報を返します。
   Future<GitHubDeviceCode> startSignIn() async {
@@ -156,6 +169,8 @@ class GitHubConnection {
             data,
             _requiredString(user, 'login'),
           );
+          _sessionGeneration++;
+          _refreshingSession = null;
           onAuthorized?.call();
           await _save(session);
           return session.login;
@@ -274,6 +289,12 @@ class GitHubConnection {
   }
 
   Future<_Session> _activeSession() async {
+    final inFlight = _refreshingSession;
+    if (inFlight != null) {
+      return inFlight;
+    }
+
+    final generation = _sessionGeneration;
     final session = await _load();
     if (session == null) throw _reconnect;
     final expires = session.expires;
@@ -283,6 +304,32 @@ class GitHubConnection {
     }
     final refreshToken = session.refreshToken;
     if (refreshToken == null) throw _reconnect;
+
+    final existing = _refreshingSession;
+    if (existing != null) {
+      return existing;
+    }
+
+    final future = _refreshSession(
+      session,
+      refreshToken: refreshToken,
+      generation: generation,
+    );
+    _refreshingSession = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_refreshingSession, future)) {
+        _refreshingSession = null;
+      }
+    }
+  }
+
+  Future<_Session> _refreshSession(
+    _Session session, {
+    required String refreshToken,
+    required int generation,
+  }) async {
     final data = await _oauth('/login/oauth/access_token', {
       'client_id': clientId,
       'grant_type': 'refresh_token',
@@ -294,6 +341,9 @@ class GitHubConnection {
       session.login,
       fallbackRefreshToken: session.refreshToken,
     );
+    if (generation != _sessionGeneration) {
+      throw _reconnect;
+    }
     await _save(refreshed);
     return refreshed;
   }
@@ -367,26 +417,57 @@ class GitHubConnection {
   }
 
   Future<_Session?> _load() async {
-    final value = await _storage.read(key: _key);
+    final String? value;
+    try {
+      value = await _storage.read(key: _key);
+    } on PlatformException {
+      // 一時的な Keystore 読み取り障害で有効なセッションを消さないよう削除は行いません。
+      throw const GitHubException('端末の認証情報を読み込めませんでした。時間をおいて再試行してください。');
+    } on MissingPluginException {
+      throw const GitHubException('この環境では安全な認証ストレージを利用できません。');
+    }
     if (value == null) return null;
-    final data = _object(_decode(utf8Body: utf8.encode(value)));
-    return _Session(
-      login: _requiredString(data, 'login'),
-      token: _requiredString(data, 'token'),
-      refreshToken: _optionalString(data['refreshToken']),
-      expires: DateTime.tryParse(_optionalString(data['expires']) ?? ''),
-    );
+    try {
+      final data = _object(_decode(utf8Body: utf8.encode(value)));
+      return _Session(
+        login: _requiredString(data, 'login'),
+        token: _requiredString(data, 'token'),
+        refreshToken: _optionalString(data['refreshToken']),
+        expires: DateTime.tryParse(_optionalString(data['expires']) ?? ''),
+      );
+    } on GitHubException {
+      await _tryDeleteCorruptedSession();
+      throw _reconnect;
+    }
   }
 
-  Future<void> _save(_Session session) => _storage.write(
-    key: _key,
-    value: jsonEncode({
-      'login': session.login,
-      'token': session.token,
-      'refreshToken': session.refreshToken,
-      'expires': session.expires?.toUtc().toIso8601String(),
-    }),
-  );
+  Future<void> _tryDeleteCorruptedSession() async {
+    try {
+      await _storage.delete(key: _key);
+    } on PlatformException {
+      // 破損エントリの削除失敗では元の再連携案内を優先します。
+    } on MissingPluginException {
+      // 未実装環境では無視します。
+    }
+  }
+
+  Future<void> _save(_Session session) async {
+    try {
+      await _storage.write(
+        key: _key,
+        value: jsonEncode({
+          'login': session.login,
+          'token': session.token,
+          'refreshToken': session.refreshToken,
+          'expires': session.expires?.toUtc().toIso8601String(),
+        }),
+      );
+    } on PlatformException {
+      throw const GitHubException('端末に認証情報を保存できませんでした。');
+    } on MissingPluginException {
+      throw const GitHubException('この環境では安全な認証ストレージを利用できません。');
+    }
+  }
 
   static Object? _decode({required List<int> utf8Body}) {
     try {

@@ -382,4 +382,91 @@ void main() {
       expect(dismissed, isTrue);
     });
   });
+
+  group('テーマキャッシュとスライダー永続化分離', () {
+    late Directory root;
+    late LocalLibrary library;
+
+    setUp(() {
+      root = Directory.systemTemp.createTempSync('novellog-theme-cache-');
+      library = LocalLibrary(root);
+    });
+
+    tearDown(() => root.deleteSync(recursive: true));
+
+    test('テーマ無関係な設定変更では themeListenable が発火せず、ThemeData キャッシュが再利用される', () {
+      final controller = AppPreferencesController(library);
+      addTearDown(controller.dispose);
+
+      var themeNotifyCount = 0;
+      controller.themeListenable.addListener(() => themeNotifyCount++);
+
+      final cache = NovellogThemeCache();
+      final light1 = cache.resolve(
+        brightness: Brightness.light,
+        colorTheme: controller.preferences.colorTheme,
+        accentColor: controller.preferences.accentColor,
+        density: controller.preferences.uiDensity,
+        systemAccentColor: controller.systemAccentColor,
+      );
+
+      // 文字サイズや前回原稿の更新ではテーマ通知が走りません。
+      controller.setEditorFontSize(20.0);
+      controller.setEditorLineHeight(2.0);
+      controller.setLastOpenedDraft(
+        const LastOpenedDraft(
+          projectFolderName: '星屑',
+          relativeFilePath: '序章.md',
+          updatedAtIso: '2026-12-10T00:00:00Z',
+        ),
+      );
+      expect(themeNotifyCount, 0);
+
+      final light2 = cache.resolve(
+        brightness: Brightness.light,
+        colorTheme: controller.preferences.colorTheme,
+        accentColor: controller.preferences.accentColor,
+        density: controller.preferences.uiDensity,
+        systemAccentColor: controller.systemAccentColor,
+      );
+      expect(identical(light1, light2), isTrue);
+
+      // カラーテーマ変更時はテーマ通知が発火し、新しい ThemeData が構築されます。
+      controller.setColorTheme(NovellogColorTheme.midnight);
+      expect(themeNotifyCount, 1);
+      final light3 = cache.resolve(
+        brightness: Brightness.light,
+        colorTheme: controller.preferences.colorTheme,
+        accentColor: controller.preferences.accentColor,
+        density: controller.preferences.uiDensity,
+        systemAccentColor: controller.systemAccentColor,
+      );
+      expect(identical(light1, light3), isFalse);
+    });
+
+    test('persist: false の連続更新ではディスク書き込みを遅延し、flush() で永続化する', () {
+      final controller = AppPreferencesController(
+        library,
+        saveDebounceDelay: const Duration(seconds: 30),
+      );
+      addTearDown(controller.dispose);
+
+      final prefsFile = File(p.join(root.path, 'preferences.json'));
+      expect(prefsFile.existsSync(), isFalse);
+
+      // スライダードラッグ相当の連続更新ではメモリのみ反映されます。
+      controller.setEditorFontSize(18.0, persist: false);
+      controller.setEditorFontSize(19.0, persist: false);
+      controller.setEditorFontSize(21.0, persist: false);
+      expect(controller.preferences.editorFontSize, 21.0);
+      expect(controller.hasPendingWrite, isTrue);
+      expect(prefsFile.existsSync(), isFalse);
+
+      // 操作終了の flush() で 1 回だけディスクへ書き出されます。
+      controller.flush();
+      expect(controller.hasPendingWrite, isFalse);
+      expect(prefsFile.existsSync(), isTrue);
+      expect(library.readAppSettings()['editorFontSize'], 21.0);
+    });
+  });
 }

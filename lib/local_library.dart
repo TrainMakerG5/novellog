@@ -561,6 +561,10 @@ class LocalLibrary {
         parentPath = p.join(parentPath, segment);
         final kind = FileSystemEntity.typeSync(parentPath, followLinks: false);
         if (kind == FileSystemEntityType.notFound) {
+          // 作品内項目の復元時に親プロジェクト自体が存在しない場合は、孤立プロジェクトを作らず拒否します。
+          if (!item.isProject && i == 0) {
+            throw const LibraryException('元のプロジェクトが見つからないため復元できません。');
+          }
           final created = Directory(parentPath)..createSync();
           createdDirs.add(created);
         } else if (kind != FileSystemEntityType.directory) {
@@ -661,8 +665,29 @@ class LocalLibrary {
       isProject: isProject,
       deletedAt: DateTime.now(),
     );
-    final existing = _readTrashMetadata();
-    _writeTrashMetadata([...existing, item]);
+    try {
+      final existing = _readTrashMetadata();
+      _writeTrashMetadata([...existing, item]);
+    } catch (_) {
+      // メタデータの保存に失敗した場合は退避した項目を元の場所へ戻します。
+      var rolledBack = false;
+      try {
+        final moved = entry is Directory
+            ? Directory(targetPath)
+            : File(targetPath);
+        moved.renameSync(entry.path);
+        rolledBack = true;
+      } on FileSystemException {
+        // 元の場所へ戻せない場合は唯一のコピーを守るため退避先を残します。
+      }
+      if (rolledBack) {
+        _deleteIfExists(bucket);
+        rethrow;
+      }
+      throw const LibraryException(
+        'ごみ箱情報の記録に失敗したため削除を完了できませんでした。データ保護のため項目はごみ箱内に残されています。',
+      );
+    }
   }
 
   Directory _resolveTrashBucket(String id) {
