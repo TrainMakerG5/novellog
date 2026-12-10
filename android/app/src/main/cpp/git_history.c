@@ -218,8 +218,18 @@ int novellog_git_commit(
         git_commit_create(&commit, snapshot.repo, NULL, signature, signature,
             NULL, message, snapshot.candidate, 1, parents) < 0 ||
         git_transaction_set_target(transaction, branch, &commit, signature, "commit: Novellog") < 0 ||
-        git_transaction_commit(transaction) < 0 ||
         git_index_write(snapshot.index) < 0) {
+        goto done;
+    }
+    if (git_transaction_commit(transaction) < 0) {
+        /* トランザクション確定に失敗した場合はインデックスを親ツリーへ戻します。 */
+        git_tree *parent_tree = NULL;
+        if (git_commit_tree(&parent_tree, snapshot.parent) == 0) {
+            if (git_index_read_tree(snapshot.index, parent_tree) == 0) {
+                git_index_write(snapshot.index);
+            }
+            git_tree_free(parent_tree);
+        }
         goto done;
     }
     result = NOVELLOG_HISTORY_OK;

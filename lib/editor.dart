@@ -346,7 +346,10 @@ class DraftEditorState extends State<DraftEditor> {
   bool flushNow() {
     final ok = _editor.flush();
     _reportSessionPosition(force: true);
-    if (ok && _hasPendingWidgetSwitch && !widget.embedded) {
+    if (ok &&
+        !_editor.isComposing &&
+        _hasPendingWidgetSwitch &&
+        !widget.embedded) {
       _hasPendingWidgetSwitch = false;
       if (_activeFileName != widget.fileName) {
         _applyWidgetMetadata();
@@ -432,7 +435,11 @@ class DraftEditorState extends State<DraftEditor> {
   }
 
   void _flushPreferences() {
-    _effectivePreferencesController?.flush();
+    try {
+      _effectivePreferencesController?.flush();
+    } on Object {
+      // クイック設定シート終了時の保存失敗で破棄処理を中断しません。
+    }
   }
 
   Future<void> _back() async {

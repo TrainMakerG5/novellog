@@ -128,12 +128,6 @@ class WorkspaceSession extends ChangeNotifier {
       activeFile = _movedFile(oldEntity, newEntity, file, isDirectory);
     }
     try {
-      const GraphRepository().updateLinkedPathsOnMove(
-        project,
-        oldPath,
-        newPath,
-        isDirectory: isDirectory,
-      );
       if (isDirectory) {
         try {
           ProjectConfig.updateDirectoriesOnMove(project, oldPath, newPath);
@@ -141,6 +135,12 @@ class WorkspaceSession extends ChangeNotifier {
           // 作品設定の追従失敗でフォルダ移動自体の反映を妨げません。
         }
       }
+      const GraphRepository().updateLinkedPathsOnMove(
+        project,
+        oldPath,
+        newPath,
+        isDirectory: isDirectory,
+      );
     } on GraphRepositoryException catch (error) {
       throw LibraryException(error.message);
     } finally {

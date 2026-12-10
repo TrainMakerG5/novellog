@@ -421,8 +421,8 @@ class GitHubConnection {
     try {
       value = await _storage.read(key: _key);
     } on PlatformException {
-      await _tryDeleteCorruptedSession();
-      throw _reconnect;
+      // 一時的な Keystore 読み取り障害で有効なセッションを消さないよう削除は行いません。
+      throw const GitHubException('端末の認証情報を読み込めませんでした。時間をおいて再試行してください。');
     } on MissingPluginException {
       throw const GitHubException('この環境では安全な認証ストレージを利用できません。');
     }

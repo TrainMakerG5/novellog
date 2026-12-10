@@ -595,8 +595,8 @@ class RelationshipGraphViewState extends State<RelationshipGraphView> {
         );
         if (!confirmed || !mounted) return;
         try {
-          _ownedController?.discardPendingChanges();
           widget.repository.deleteGraph(widget.project, targetGraph.id);
+          _ownedController?.discardPendingChanges();
           _ownedController?.dispose();
           _ownedController = null;
           setState(() {

@@ -36,7 +36,7 @@ GitHub の認証とアクセス可能なリポジトリの列挙は `GitHubConne
 
 ## Android でのネイティブ Git 実装
 
-Dart の `GitCloner`・`GitHistory`・`GitSyncCoordinator` を Android の MethodChannel と JNI（`AndroidGitHistory.kt`, `git_bridge.c`, `git_history.c`, `git_sync.c`）で実装する。libgit2 1.9.7 と Mbed TLS 3.6.8 を静的リンクし、認証トークンは GitHub HTTPS 接続の認証コールバックに渡し、リモート URL には含めない。端末が信頼する CA 証明書はキャッシュファイルへ原子的に書き出して再利用し、HTTP リダイレクトを無効にする。Debug ビルド限定で `AndroidGitDebugLog` から操作名・マップ済みコード・例外クラス名・libgit2 の数値コード（`rc` / `klass`）のみを `Log.e` へ出力し、トークンや URL・生エラーメッセージは記録しない。依存ライブラリのライセンスは APK の `assets/licenses` に同梱する。
+Dart の `GitCloner`・`GitHistory`・`GitSyncCoordinator` を Android の MethodChannel と JNI（`AndroidGitHistory.kt`, `git_bridge.c`, `git_history.c`, `git_sync.c`）で実装する。libgit2 1.9.7 と Mbed TLS 3.6.8 を静的リンクし、認証トークンは GitHub HTTPS 接続の認証コールバックに渡し、リモート URL には含めない。端末が信頼する最新の CA 証明書で検証し、HTTP リダイレクトを無効にする。Debug ビルド限定で `AndroidGitDebugLog` から操作名・マップ済みコード・例外クラス名・libgit2 の数値コード（`rc` / `klass`）のみを `Log.e` へ出力し、トークンや URL・生エラーメッセージは記録しない。依存ライブラリのライセンスは APK の `assets/licenses` に同梱する。
 
 `log`（`novellog_git_log`）は HEAD から `git_revwalk` で既定 50 件（上限 500 件）のコミットを取得し、`diff`（`novellog_git_diff`）は指定コミット対第 1 親（または HEAD 対作業ツリー）の行単位差分をファイル数（200）・行数（2000）・バイト数（512 KB）の上限とバイナリ判定付きで返す。対応プラットフォーム（Windows・iOS）追加時は同じ Dart インターフェースを使い、FFI を含む接続方法を再検討する。Git オブジェクト形式 SHA-256 には libgit2 の実験的オプションを有効にしている。 [libgit2 1.9.7](https://github.com/libgit2/libgit2/releases/tag/v1.9.7)
 

@@ -6,6 +6,7 @@ import '../design/app_preferences.dart';
 import '../design/novellog_components.dart';
 import '../design/novellog_theme.dart';
 import '../design/novellog_tokens.dart';
+import 'dialogs.dart';
 
 /// 外観テーマ・表示密度・本文組版・入力補助バーをライブプレビュー付きで調整する設定画面です。
 class AppearanceSettingsPage extends StatefulWidget {
@@ -41,9 +42,17 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
     }
   }
 
+  void _flushPreferencesWithFeedback() {
+    showStorageError(context, widget.preferencesController.flush);
+  }
+
   @override
   void dispose() {
-    widget.preferencesController.flush();
+    try {
+      widget.preferencesController.flush();
+    } on Object {
+      // 破棄時の保存失敗で super.dispose() がスキップされないよう安全に抑止します。
+    }
     super.dispose();
   }
 
@@ -314,9 +323,8 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                                               value,
                                               persist: false,
                                             ),
-                                        onChangeEnd: (_) => widget
-                                            .preferencesController
-                                            .flush(),
+                                        onChangeEnd: (_) =>
+                                            _flushPreferencesWithFeedback(),
                                       ),
                                       SizedBox(height: tokens.spacing.sm),
                                       _LabeledSlider(
@@ -333,9 +341,8 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                                               value,
                                               persist: false,
                                             ),
-                                        onChangeEnd: (_) => widget
-                                            .preferencesController
-                                            .flush(),
+                                        onChangeEnd: (_) =>
+                                            _flushPreferencesWithFeedback(),
                                       ),
                                       SizedBox(height: tokens.spacing.md),
                                       Text(
@@ -416,9 +423,8 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                                                   persist: false,
                                                 );
                                           },
-                                          onChangeEnd: (_) => widget
-                                              .preferencesController
-                                              .flush(),
+                                          onChangeEnd: (_) =>
+                                              _flushPreferencesWithFeedback(),
                                         ),
                                     ],
                                   ),

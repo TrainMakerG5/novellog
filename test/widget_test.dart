@@ -828,6 +828,66 @@ void main() {
       expect(configFile.readAsStringSync(), '{broken-json');
     },
   );
+
+  testWidgets('非埋め込み DraftEditor は IME 変換中の保留切替を非アクティブ化で誤発火しない', (
+    tester,
+  ) async {
+    var activeFile = '第一章.md';
+    final blockedReasons = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            final targetFile = activeFile;
+            return Column(
+              children: [
+                TextButton(
+                  onPressed: () => setState(() => activeFile = '第二章.md'),
+                  child: const Text('切替'),
+                ),
+                Expanded(
+                  child: DraftEditor(
+                    fileName: targetFile,
+                    draft: targetFile == '第一章.md'
+                        ? const Draft('第一章', '\n', false)
+                        : const Draft('第二章', '\n', false),
+                    save: (_, _) {},
+                    onFileSwitchBlocked: blockedReasons.add,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // IME 変換中状態を作り、その状態でファイル切替を要求します。
+    final field = tester.widget<TextField>(find.byType(TextField));
+    field.controller!.value = const TextEditingValue(
+      text: '第一章よあけ',
+      selection: TextSelection.collapsed(offset: 6),
+      composing: TextRange(start: 3, end: 6),
+    );
+    await tester.pump();
+    await tester.tap(find.text('切替'));
+    await tester.pumpAndSettle();
+    expect(blockedReasons, hasLength(1));
+    expect(find.text('第一章'), findsOneWidget);
+
+    // アプリが非アクティブになっても IME 変換中なら新バッファへ切り替わりません。
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(find.text('第一章'), findsOneWidget);
+    expect(field.controller!.text, '第一章よあけ');
+    expect(
+      field.controller!.value.composing,
+      const TextRange(start: 3, end: 6),
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
 }
 
 Future<GitSyncCoordinator> _buildSignedInCoordinator(

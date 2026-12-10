@@ -7,41 +7,19 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
 /**
- * Android の信頼済みルート証明書を PEM 形式でキャッシュファイルへ書き出すヘルパーです。
+ * Android の信頼済みルート証明書を PEM 形式で一時ファイルへ書き出すヘルパーです。
  */
 internal object AndroidGitCertificates {
-    private const val CACHE_FILE_NAME = "novellog-system-ca.pem"
-    private var preparedCachePath: String? = null
-
     /**
-     * キャッシュ済みの証明書ファイルを用意して [block] を実行します。
+     * 現在の端末信頼ストアから一時証明書ファイルを作成して [block] を実行し、終了後に削除します。
      */
-    fun <T> withCertificatesFile(cache: File, block: (File) -> T): T {
-        val certificates = ensureCertificatesFile(cache)
-        return block(certificates)
-    }
-
-    @Synchronized
-    private fun ensureCertificatesFile(cache: File): File {
-        val target = File(cache, CACHE_FILE_NAME)
-        if (preparedCachePath == target.absolutePath && target.isFile && target.length() > 0) {
-            return target
-        }
-        val temporary = File.createTempFile("novellog-ca-", ".pem", cache)
+    inline fun <T> withCertificatesFile(cache: File, block: (File) -> T): T {
+        val certificates = File.createTempFile("novellog-ca-", ".pem", cache)
         try {
-            writeCertificates(temporary)
-            if (target.exists()) {
-                target.delete()
-            }
-            if (!temporary.renameTo(target)) {
-                temporary.copyTo(target, overwrite = true)
-                temporary.delete()
-            }
-            preparedCachePath = target.absolutePath
-            return target
-        } catch (error: Throwable) {
-            temporary.delete()
-            throw error
+            writeCertificates(certificates)
+            return block(certificates)
+        } finally {
+            certificates.delete()
         }
     }
 

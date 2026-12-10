@@ -670,16 +670,23 @@ class LocalLibrary {
       _writeTrashMetadata([...existing, item]);
     } catch (_) {
       // メタデータの保存に失敗した場合は退避した項目を元の場所へ戻します。
+      var rolledBack = false;
       try {
         final moved = entry is Directory
             ? Directory(targetPath)
             : File(targetPath);
         moved.renameSync(entry.path);
+        rolledBack = true;
       } on FileSystemException {
-        // ロールバック失敗時は元の例外を優先します。
+        // 元の場所へ戻せない場合は唯一のコピーを守るため退避先を残します。
       }
-      _deleteIfExists(bucket);
-      rethrow;
+      if (rolledBack) {
+        _deleteIfExists(bucket);
+        rethrow;
+      }
+      throw const LibraryException(
+        'ごみ箱情報の記録に失敗したため削除を完了できませんでした。データ保護のため項目はごみ箱内に残されています。',
+      );
     }
   }
 
