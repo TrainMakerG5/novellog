@@ -23,6 +23,7 @@ class AppearanceSettingsPage extends StatefulWidget {
 }
 
 class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
+  final NovellogThemeCache _previewThemeCache = NovellogThemeCache();
   double _lastLimitedMaxWidth = AppPreferences.defaultEditorMaxWidth;
 
   @override
@@ -40,6 +41,12 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
     }
   }
 
+  @override
+  void dispose() {
+    widget.preferencesController.flush();
+    super.dispose();
+  }
+
   Brightness _resolveBrightness(BuildContext context, ThemeMode mode) {
     return switch (mode) {
       ThemeMode.light => Brightness.light,
@@ -55,7 +62,7 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
       builder: (context, _) {
         final prefs = widget.preferencesController.preferences;
         final previewBrightness = _resolveBrightness(context, prefs.themeMode);
-        final previewTheme = NovellogTheme.build(
+        final previewTheme = _previewThemeCache.resolve(
           brightness: previewBrightness,
           colorTheme: prefs.colorTheme,
           accentColor: prefs.accentColor,
@@ -301,9 +308,15 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                                         min: AppPreferences.minEditorFontSize,
                                         max: AppPreferences.maxEditorFontSize,
                                         divisions: 11,
-                                        onChanged: widget
+                                        onChanged: (value) => widget
                                             .preferencesController
-                                            .setEditorFontSize,
+                                            .setEditorFontSize(
+                                              value,
+                                              persist: false,
+                                            ),
+                                        onChangeEnd: (_) => widget
+                                            .preferencesController
+                                            .flush(),
                                       ),
                                       SizedBox(height: tokens.spacing.sm),
                                       _LabeledSlider(
@@ -314,9 +327,15 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                                         min: AppPreferences.minEditorLineHeight,
                                         max: AppPreferences.maxEditorLineHeight,
                                         divisions: 8,
-                                        onChanged: widget
+                                        onChanged: (value) => widget
                                             .preferencesController
-                                            .setEditorLineHeight,
+                                            .setEditorLineHeight(
+                                              value,
+                                              persist: false,
+                                            ),
+                                        onChangeEnd: (_) => widget
+                                            .preferencesController
+                                            .flush(),
                                       ),
                                       SizedBox(height: tokens.spacing.md),
                                       Text(
@@ -392,8 +411,14 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                                           onChanged: (value) {
                                             _lastLimitedMaxWidth = value;
                                             widget.preferencesController
-                                                .setEditorMaxWidth(value);
+                                                .setEditorMaxWidth(
+                                                  value,
+                                                  persist: false,
+                                                );
                                           },
+                                          onChangeEnd: (_) => widget
+                                              .preferencesController
+                                              .flush(),
                                         ),
                                     ],
                                   ),
@@ -554,6 +579,7 @@ class _LabeledSlider extends StatelessWidget {
     required this.max,
     required this.divisions,
     required this.onChanged,
+    this.onChangeEnd,
   });
 
   final String label;
@@ -563,6 +589,7 @@ class _LabeledSlider extends StatelessWidget {
   final double max;
   final int divisions;
   final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChangeEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -593,6 +620,7 @@ class _LabeledSlider extends StatelessWidget {
           divisions: divisions,
           label: valueLabel,
           onChanged: onChanged,
+          onChangeEnd: onChangeEnd,
         ),
       ],
     );

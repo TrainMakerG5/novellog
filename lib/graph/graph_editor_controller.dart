@@ -59,8 +59,14 @@ class GraphEditorController extends ChangeNotifier {
   String? _connectingFromNodeId;
   String? _egoFocusNodeId;
   String _searchQuery = '';
+  String _normalizedSearchQuery = '';
   Set<GraphNodeType> _typeFilters = const {};
   Set<String> _colorFilters = const {};
+
+  List<GraphNode>? _cachedVisibleNodes;
+  Set<String>? _cachedVisibleNodeIds;
+  List<GraphEdge>? _cachedVisibleEdges;
+  List<GraphNode>? _cachedSearchMatchedNodes;
 
   _GraphSnapshot? _dragStartSnapshot;
   Timer? _saveTimer;
@@ -114,14 +120,29 @@ class GraphEditorController extends ChangeNotifier {
   bool get hasUnsavedChanges =>
       _graph != _savedGraph || _layout != _savedLayout;
 
+  /// 自動保存タイマーが待機中かどうかを返します。
+  bool get hasPendingAutoSave => _saveTimer?.isActive ?? false;
+
   /// 直前の保存処理が失敗しているかどうかを返します。
   bool get hasSaveError => _hasSaveError;
 
   /// 保存失敗時のエラーメッセージを返します。
   String? get saveErrorMessage => _saveErrorMessage;
 
+  void _invalidateViewCache({bool searchOnly = false}) {
+    _cachedSearchMatchedNodes = null;
+    if (!searchOnly) {
+      _cachedVisibleNodes = null;
+      _cachedVisibleNodeIds = null;
+      _cachedVisibleEdges = null;
+    }
+  }
+
   /// 1 ホップ絞り込みや種別・カラーフィルタを適用した表示対象ノード一覧を返します。
   List<GraphNode> get visibleNodes {
+    final cached = _cachedVisibleNodes;
+    if (cached != null) return cached;
+
     Set<String>? egoIds;
     final focusId = _egoFocusNodeId;
     if (focusId != null && _graph.findNode(focusId) != null) {
@@ -132,44 +153,65 @@ class GraphEditorController extends ChangeNotifier {
       };
     }
 
-    return List.unmodifiable([
+    final nodes = List<GraphNode>.unmodifiable([
       for (final node in _graph.nodes)
         if ((egoIds == null || egoIds.contains(node.id)) &&
             (_typeFilters.isEmpty || _typeFilters.contains(node.type)) &&
             (_colorFilters.isEmpty || _colorFilters.contains(node.color)))
           node,
     ]);
+    _cachedVisibleNodes = nodes;
+    _cachedVisibleNodeIds = {for (final node in nodes) node.id};
+    return nodes;
   }
 
   /// 表示対象ノードおよび 1 ホップ条件に合致するエッジ一覧を返します。
   List<GraphEdge> get visibleEdges {
-    final visibleIds = <String>{for (final node in visibleNodes) node.id};
+    final cached = _cachedVisibleEdges;
+    if (cached != null) return cached;
+
+    visibleNodes;
+    final visibleIds = _cachedVisibleNodeIds!;
     final focusId = _egoFocusNodeId;
     final hasValidFocus = focusId != null && _graph.findNode(focusId) != null;
 
-    return List.unmodifiable([
+    final edges = List<GraphEdge>.unmodifiable([
       for (final edge in _graph.edges)
         if (visibleIds.contains(edge.source) &&
             visibleIds.contains(edge.target) &&
             (!hasValidFocus || edge.connects(focusId)))
           edge,
     ]);
+    _cachedVisibleEdges = edges;
+    return edges;
   }
 
   /// 現在の検索クエリに一致する表示中ノード一覧を返します。
   List<GraphNode> get searchMatchedNodes {
-    final query = _searchQuery.trim().toLowerCase();
-    if (query.isEmpty) return const [];
-    return List.unmodifiable([
+    final cached = _cachedSearchMatchedNodes;
+    if (cached != null) return cached;
+
+    final query = _normalizedSearchQuery;
+    if (query.isEmpty) {
+      _cachedSearchMatchedNodes = const [];
+      return const [];
+    }
+    final matched = List<GraphNode>.unmodifiable([
       for (final node in visibleNodes)
-        if (matchesSearch(node)) node,
+        if (_matchesNormalizedQuery(node, query)) node,
     ]);
+    _cachedSearchMatchedNodes = matched;
+    return matched;
   }
 
   /// 指定ノードが現在の検索クエリに一致するかどうかを判定します。
   bool matchesSearch(GraphNode node) {
-    final query = _searchQuery.trim().toLowerCase();
+    final query = _normalizedSearchQuery;
     if (query.isEmpty) return false;
+    return _matchesNormalizedQuery(node, query);
+  }
+
+  static bool _matchesNormalizedQuery(GraphNode node, String query) {
     return node.label.toLowerCase().contains(query) ||
         node.subtitle.toLowerCase().contains(query) ||
         node.note.toLowerCase().contains(query) ||
@@ -259,8 +301,7 @@ class GraphEditorController extends ChangeNotifier {
       return null;
     }
 
-    _connectingFromNodeId = null;
-    final created = addEdge(
+    return _addEdgeInternal(
       source: fromId,
       target: targetNodeId,
       direction: direction,
@@ -269,13 +310,12 @@ class GraphEditorController extends ChangeNotifier {
       color: color,
       lineStyle: lineStyle,
       note: note,
+      onCommitted: (created) {
+        _connectingFromNodeId = null;
+        _selectedEdgeId = created.id;
+        _selectedNodeId = null;
+      },
     );
-    if (created != null) {
-      _selectedEdgeId = created.id;
-      _selectedNodeId = null;
-      notifyListeners();
-    }
-    return created;
   }
 
   /// 1 ホップ絞り込みの対象ノードを設定します。`null` を渡すと解除します。
@@ -286,6 +326,7 @@ class GraphEditorController extends ChangeNotifier {
         : null;
     if (_egoFocusNodeId == validId) return;
     _egoFocusNodeId = validId;
+    _invalidateViewCache();
     notifyListeners();
   }
 
@@ -302,6 +343,8 @@ class GraphEditorController extends ChangeNotifier {
   void setSearchQuery(String query) {
     if (_disposed || _searchQuery == query) return;
     _searchQuery = query;
+    _normalizedSearchQuery = query.trim().toLowerCase();
+    _invalidateViewCache(searchOnly: true);
     notifyListeners();
   }
 
@@ -311,6 +354,7 @@ class GraphEditorController extends ChangeNotifier {
     final next = Set<GraphNodeType>.from(types);
     if (setEquals(_typeFilters, next)) return;
     _typeFilters = next;
+    _invalidateViewCache();
     notifyListeners();
   }
 
@@ -329,6 +373,7 @@ class GraphEditorController extends ChangeNotifier {
     final next = Set<String>.from(colors);
     if (setEquals(_colorFilters, next)) return;
     _colorFilters = next;
+    _invalidateViewCache();
     notifyListeners();
   }
 
@@ -351,9 +396,11 @@ class GraphEditorController extends ChangeNotifier {
       return;
     }
     _searchQuery = '';
+    _normalizedSearchQuery = '';
     _typeFilters = const {};
     _colorFilters = const {};
     _egoFocusNodeId = null;
+    _invalidateViewCache();
     notifyListeners();
   }
 
@@ -426,10 +473,14 @@ class GraphEditorController extends ChangeNotifier {
       positions: Map.unmodifiable(nextPositions),
     );
 
-    _commitEdit(nextGraph, nextLayout);
-    _selectedNodeId = node.id;
-    _selectedEdgeId = null;
-    notifyListeners();
+    _commitEdit(
+      nextGraph,
+      nextLayout,
+      onCommitted: () {
+        _selectedNodeId = node.id;
+        _selectedEdgeId = null;
+      },
+    );
     return node;
   }
 
@@ -538,6 +589,29 @@ class GraphEditorController extends ChangeNotifier {
     GraphEdgeLineStyle lineStyle = GraphEdgeLineStyle.solid,
     String note = '',
   }) {
+    return _addEdgeInternal(
+      source: source,
+      target: target,
+      direction: direction,
+      label: label,
+      reverseLabel: reverseLabel,
+      color: color,
+      lineStyle: lineStyle,
+      note: note,
+    );
+  }
+
+  GraphEdge? _addEdgeInternal({
+    required String source,
+    required String target,
+    required GraphEdgeDirection direction,
+    required String label,
+    required String? reverseLabel,
+    required String color,
+    required GraphEdgeLineStyle lineStyle,
+    required String note,
+    void Function(GraphEdge created)? onCommitted,
+  }) {
     if (_disposed ||
         source == target ||
         _graph.findNode(source) == null ||
@@ -563,6 +637,7 @@ class GraphEditorController extends ChangeNotifier {
     _commitEdit(
       _graph.copyWith(edges: List.unmodifiable([..._graph.edges, edge])),
       _layout,
+      onCommitted: onCommitted == null ? null : () => onCommitted(edge),
     );
     return edge;
   }
@@ -679,6 +754,7 @@ class GraphEditorController extends ChangeNotifier {
     _graph = previous.graph;
     _layout = previous.layout;
     _sanitizeTransientIds();
+    _invalidateViewCache();
     _scheduleSave();
     notifyListeners();
     return true;
@@ -693,18 +769,37 @@ class GraphEditorController extends ChangeNotifier {
     _graph = next.graph;
     _layout = next.layout;
     _sanitizeTransientIds();
+    _invalidateViewCache();
     _scheduleSave();
     notifyListeners();
     return true;
   }
 
+  /// 待機中の自動保存タイマーと未保存フラグを意図的に破棄します。
+  ///
+  /// 相関図の削除直後など、ディスクへ再書き込みしてはならない場面で `dispose()` 前に呼び出します。
+  void discardPendingChanges() {
+    _saveTimer?.cancel();
+    _savedGraph = _graph;
+    _savedLayout = _layout;
+    _hasSaveError = false;
+    _saveErrorMessage = null;
+  }
+
   /// 別の相関図を読み込んで現在の編集対象を差し替えます。
+  ///
+  /// 呼び出し側は事前に `flush()` または `discardPendingChanges()` を実行する責務を持ちます。
   void replaceActiveGraph(
     RelationshipGraph nextGraph,
     GraphLayout nextLayout, {
     bool markAsSaved = true,
+    bool allowDiscardUnsaved = false,
   }) {
     if (_disposed) return;
+    assert(
+      allowDiscardUnsaved || !hasPendingAutoSave,
+      '未フラッシュの自動保存タイマーが残っています。replaceActiveGraph() の前に flush() または discardPendingChanges() を呼び出してください。',
+    );
     _saveTimer?.cancel();
     _dragStartSnapshot = null;
     _undoStack.clear();
@@ -723,6 +818,7 @@ class GraphEditorController extends ChangeNotifier {
     _egoFocusNodeId = null;
     _hasSaveError = false;
     _saveErrorMessage = null;
+    _invalidateViewCache();
     notifyListeners();
   }
 
@@ -772,6 +868,7 @@ class GraphEditorController extends ChangeNotifier {
     RelationshipGraph nextGraph,
     GraphLayout nextLayout, {
     bool recordHistory = true,
+    VoidCallback? onCommitted,
   }) {
     if (_disposed) return;
     if (nextGraph == _graph && nextLayout == _layout) return;
@@ -783,6 +880,8 @@ class GraphEditorController extends ChangeNotifier {
     _graph = nextGraph;
     _layout = nextLayout;
     _sanitizeTransientIds();
+    onCommitted?.call();
+    _invalidateViewCache();
     _scheduleSave();
     notifyListeners();
   }
@@ -815,6 +914,11 @@ class GraphEditorController extends ChangeNotifier {
     _saveTimer = Timer(autoSaveDelay, flush);
   }
 
+  /// タイマーとリスナーを解放します。
+  ///
+  /// 破棄処理内で暗黙のディスク書き込みは行いません（保存エラーの握りつぶしや削除済み相関図の
+  /// 再作成を防ぐためです）。所有者は破棄前に `flush()` または `discardPendingChanges()` を
+  /// 呼び出す責務を持ちます。
   @override
   void dispose() {
     _disposed = true;

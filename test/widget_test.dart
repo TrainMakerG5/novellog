@@ -746,6 +746,46 @@ void main() {
       '第二章の本文',
     );
   });
+
+  testWidgets('DraftEditor の文字入力で Split View サイドパネルが再ビルドされない', (tester) async {
+    tester.view.physicalSize = const Size(900, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    var sidePanelBuilds = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DraftEditor(
+          fileName: '序章.md',
+          draft: const Draft('初期', '\n', false),
+          save: (_, _) {},
+          sidePanelBuilder: (_) {
+            sidePanelBuilds++;
+            return const Center(child: Text('参照パネル本体'));
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 大画面の参照パネルを開きます。
+    await tester.tap(find.byTooltip('資料'));
+    await tester.pumpAndSettle();
+    expect(find.text('参照パネル本体'), findsOneWidget);
+    final buildsAfterOpen = sidePanelBuilds;
+
+    // 本文を複数回入力してもサイドパネルは再ビルドされず、文字数表示だけ更新されます。
+    await tester.enterText(find.byType(TextField), '初期の文章を追記');
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '初期の文章を追記さらに追加');
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(sidePanelBuilds, buildsAfterOpen);
+    expect(find.textContaining('13 文字'), findsOneWidget);
+  });
 }
 
 Future<GitSyncCoordinator> _buildSignedInCoordinator(

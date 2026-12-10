@@ -204,6 +204,7 @@ class RelationshipGraphViewState extends State<RelationshipGraphView> {
     _transformController.addListener(_onTransformChanged);
     _lifecycleListener = AppLifecycleListener(
       onInactive: () => flush(),
+      onHide: () => flush(),
       onPause: () => flush(),
       onDetach: () => flush(),
     );
@@ -216,9 +217,15 @@ class RelationshipGraphViewState extends State<RelationshipGraphView> {
   @override
   void didUpdateWidget(covariant RelationshipGraphView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.project.path != widget.project.path ||
-        oldWidget.controller != widget.controller) {
-      flush();
+    final projectChanged = oldWidget.project.path != widget.project.path;
+    final controllerChanged = oldWidget.controller != widget.controller;
+    if (projectChanged || controllerChanged) {
+      final previousController = oldWidget.controller ?? _ownedController;
+      previousController?.flush();
+      if (projectChanged || widget.controller != null) {
+        _ownedController?.dispose();
+        _ownedController = null;
+      }
       _initializeGraphs(preferredGraphId: widget.initialGraphId);
     }
     if (widget.readOnly && (_activeController?.isEditMode ?? false)) {
@@ -441,8 +448,8 @@ class RelationshipGraphViewState extends State<RelationshipGraphView> {
   }
 
   void _createFromLegacyCharacters({String title = 'メイン相関図'}) {
+    if (!_ensureFlushedOrNotify()) return;
     try {
-      flush();
       final analyzer = CharacterGraphAnalyzer(
         relationStore: CustomRelationStore(widget.library.root),
       );
@@ -474,9 +481,21 @@ class RelationshipGraphViewState extends State<RelationshipGraphView> {
     }
   }
 
+  bool _ensureFlushedOrNotify() {
+    if (flush()) return true;
+    if (mounted) {
+      final message =
+          _activeController?.saveErrorMessage ?? '相関図を保存してから操作してください。';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
+    return false;
+  }
+
   void _createBlankGraph({String title = 'メイン相関図'}) {
+    if (!_ensureFlushedOrNotify()) return;
     try {
-      flush();
       final created = widget.repository.createGraph(widget.project, title);
       reload(preferredGraphId: created.id);
       if (!widget.readOnly) {
@@ -495,7 +514,7 @@ class RelationshipGraphViewState extends State<RelationshipGraphView> {
   void _switchGraph(String graphId) {
     final controller = _activeController;
     if (controller != null && controller.graph.id == graphId) return;
-    flush();
+    if (!_ensureFlushedOrNotify()) return;
     reload(preferredGraphId: graphId);
   }
 
@@ -532,8 +551,8 @@ class RelationshipGraphViewState extends State<RelationshipGraphView> {
           validator: (v) => v.isEmpty ? 'タイトルを入力してください。' : null,
         );
         if (!mounted || title == null) return;
+        if (!_ensureFlushedOrNotify()) return;
         try {
-          flush();
           final duplicated = widget.repository.duplicateGraph(
             widget.project,
             controller.graph.id,
@@ -576,6 +595,7 @@ class RelationshipGraphViewState extends State<RelationshipGraphView> {
         );
         if (!confirmed || !mounted) return;
         try {
+          _ownedController?.discardPendingChanges();
           widget.repository.deleteGraph(widget.project, targetGraph.id);
           _ownedController?.dispose();
           _ownedController = null;
@@ -594,7 +614,7 @@ class RelationshipGraphViewState extends State<RelationshipGraphView> {
   }
 
   Future<void> _toggleFullScreen() async {
-    flush();
+    if (!_ensureFlushedOrNotify()) return;
     if (widget.isFullScreen) {
       Navigator.of(context).pop();
       return;

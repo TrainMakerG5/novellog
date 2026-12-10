@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../local_library.dart';
+import 'novellog_theme.dart';
 
 /// Novellog のカラーテーマ種別を表します。
 enum NovellogColorTheme {
@@ -738,28 +741,189 @@ class AppPreferences {
   );
 }
 
+/// `MaterialApp` のテーマ再構築と初回導線判定に必要な項目だけを抽出した不変スナップショットです。
+@immutable
+class AppThemeSignature {
+  /// テーマ構築とアプリ枠の切り替えに関わる設定値を指定して生成します。
+  const AppThemeSignature({
+    required this.themeMode,
+    required this.colorTheme,
+    required this.accentColor,
+    required this.uiDensity,
+    required this.systemAccentColor,
+    required this.themeInitialized,
+  });
+
+  /// `AppPreferences` とシステムアクセント色から生成します。
+  factory AppThemeSignature.fromPreferences(
+    AppPreferences preferences, {
+    required Color? systemAccentColor,
+  }) {
+    return AppThemeSignature(
+      themeMode: preferences.themeMode,
+      colorTheme: preferences.colorTheme,
+      accentColor: preferences.accentColor,
+      uiDensity: preferences.uiDensity,
+      systemAccentColor: systemAccentColor,
+      themeInitialized: preferences.themeInitialized,
+    );
+  }
+
+  final ThemeMode themeMode;
+  final NovellogColorTheme colorTheme;
+  final NovellogAccentColor accentColor;
+  final NovellogUiDensity uiDensity;
+  final Color? systemAccentColor;
+  final bool themeInitialized;
+
+  @override
+  bool operator ==(Object other) {
+    return other is AppThemeSignature &&
+        other.themeMode == themeMode &&
+        other.colorTheme == colorTheme &&
+        other.accentColor == accentColor &&
+        other.uiDensity == uiDensity &&
+        other.systemAccentColor == systemAccentColor &&
+        other.themeInitialized == themeInitialized;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    themeMode,
+    colorTheme,
+    accentColor,
+    uiDensity,
+    systemAccentColor,
+    themeInitialized,
+  );
+}
+
+/// テーマ関連プロパティが同一の間は構築済み `ThemeData` を再利用するキャッシュです。
+class NovellogThemeCache {
+  _ThemeCacheKey? _lastKey;
+  ThemeData? _lightTheme;
+  ThemeData? _darkTheme;
+
+  /// 指定された明暗とテーマ設定に対応する `ThemeData` を返します。
+  ThemeData resolve({
+    required Brightness brightness,
+    required NovellogColorTheme colorTheme,
+    required NovellogAccentColor accentColor,
+    required NovellogUiDensity density,
+    Color? systemAccentColor,
+  }) {
+    final key = _ThemeCacheKey(
+      colorTheme: colorTheme,
+      accentColor: accentColor,
+      density: density,
+      systemAccentColor: systemAccentColor,
+    );
+    if (_lastKey != key) {
+      _lastKey = key;
+      _lightTheme = null;
+      _darkTheme = null;
+    }
+    if (brightness == Brightness.light) {
+      return _lightTheme ??= NovellogTheme.build(
+        brightness: Brightness.light,
+        colorTheme: colorTheme,
+        accentColor: accentColor,
+        density: density,
+        systemAccentColor: systemAccentColor,
+      );
+    }
+    return _darkTheme ??= NovellogTheme.build(
+      brightness: Brightness.dark,
+      colorTheme: colorTheme,
+      accentColor: accentColor,
+      density: density,
+      systemAccentColor: systemAccentColor,
+    );
+  }
+}
+
+@immutable
+class _ThemeCacheKey {
+  const _ThemeCacheKey({
+    required this.colorTheme,
+    required this.accentColor,
+    required this.density,
+    required this.systemAccentColor,
+  });
+
+  final NovellogColorTheme colorTheme;
+  final NovellogAccentColor accentColor;
+  final NovellogUiDensity density;
+  final Color? systemAccentColor;
+
+  @override
+  bool operator ==(Object other) {
+    return other is _ThemeCacheKey &&
+        other.colorTheme == colorTheme &&
+        other.accentColor == accentColor &&
+        other.density == density &&
+        other.systemAccentColor == systemAccentColor;
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(colorTheme, accentColor, density, systemAccentColor);
+}
+
 /// `LocalLibrary` をバックエンドとしてアプリ設定の読み込み・更新・永続化を仲介します。
 class AppPreferencesController extends ChangeNotifier {
   /// 保存先ライブラリを受け取り、初期設定を同期読み込みします。
-  AppPreferencesController(this.library, {Color? initialSystemAccentColor})
-    : _systemAccentColor = initialSystemAccentColor,
-      _preferences = AppPreferences.fromJson(
-        library.readAppSettings(),
-        fallbackThemeModeName: library.theme,
-      );
+  AppPreferencesController(
+    this.library, {
+    Color? initialSystemAccentColor,
+    this.saveDebounceDelay = const Duration(milliseconds: 300),
+  }) : _systemAccentColor = initialSystemAccentColor,
+       _preferences = AppPreferences.fromJson(
+         library.readAppSettings(),
+         fallbackThemeModeName: library.theme,
+       ) {
+    _themeNotifier = ValueNotifier<AppThemeSignature>(
+      AppThemeSignature.fromPreferences(
+        _preferences,
+        systemAccentColor: _systemAccentColor,
+      ),
+    );
+  }
 
   /// 設定ファイル `preferences.json` を管理するローカルライブラリです。
   final LocalLibrary library;
 
+  /// `persist: false` 指定時にフォールバック永続化を行うまでの待機時間です。
+  final Duration saveDebounceDelay;
+
+  late final ValueNotifier<AppThemeSignature> _themeNotifier;
   AppPreferences _preferences;
   Color? _systemAccentColor;
+  Timer? _persistTimer;
+  bool _hasPendingWrite = false;
   bool _disposed = false;
 
   /// 現在の不変設定モデルを返します。
   AppPreferences get preferences => _preferences;
 
+  /// テーマ関連プロパティが変化したときのみ通知するリスナブルです。
+  ValueListenable<AppThemeSignature> get themeListenable => _themeNotifier;
+
   /// 端末から取得した Material You 用システムアクセント色を返します。
   Color? get systemAccentColor => _systemAccentColor;
+
+  /// ディスクへの未書き出し変更を保持しているかどうかを返します。
+  bool get hasPendingWrite => _hasPendingWrite;
+
+  void _syncThemeNotifier() {
+    final next = AppThemeSignature.fromPreferences(
+      _preferences,
+      systemAccentColor: _systemAccentColor,
+    );
+    if (_themeNotifier.value != next) {
+      _themeNotifier.value = next;
+    }
+  }
 
   /// 端末のシステムアクセント色を更新し、変化があればリスナーへ通知します。
   Future<void> refreshSystemAccentColor({
@@ -769,6 +933,7 @@ class AppPreferencesController extends ChangeNotifier {
     if (_disposed) return;
     if (color == _systemAccentColor) return;
     _systemAccentColor = color;
+    _syncThemeNotifier();
     notifyListeners();
   }
 
@@ -776,31 +941,75 @@ class AppPreferencesController extends ChangeNotifier {
   void setSystemAccentColor(Color? color) {
     if (color == _systemAccentColor) return;
     _systemAccentColor = color;
+    _syncThemeNotifier();
     notifyListeners();
   }
 
   /// `LocalLibrary` から最新の設定を再読み込みします。
   void reload() {
+    _persistTimer?.cancel();
+    _hasPendingWrite = false;
     final next = AppPreferences.fromJson(
       library.readAppSettings(),
       fallbackThemeModeName: library.theme,
     );
     if (next == _preferences) return;
     _preferences = next;
+    _syncThemeNotifier();
     notifyListeners();
+  }
+
+  /// 保留中の設定変更をただちにディスクへ書き出します。
+  void flush() {
+    _persistTimer?.cancel();
+    if (!_hasPendingWrite) return;
+    library.writeAppSettings(_preferences.toJson());
+    _hasPendingWrite = false;
   }
 
   @override
   void dispose() {
+    _persistTimer?.cancel();
+    if (_hasPendingWrite) {
+      try {
+        library.writeAppSettings(_preferences.toJson());
+      } on Object {
+        // 破棄時の書き出し失敗でアプリ終了を妨げません。
+      }
+      _hasPendingWrite = false;
+    }
     _disposed = true;
+    _themeNotifier.dispose();
     super.dispose();
   }
 
   /// 設定全体を更新し、永続化と通知を行います。
-  void update(AppPreferences next) {
-    if (next == _preferences) return;
-    library.writeAppSettings(next.toJson());
+  ///
+  /// スライダーのドラッグ中など高頻度に呼ばれる場面では `persist: false` を指定すると
+  /// メモリ反映のみ即時実行し、ディスク永続化は `flush()` またはデバウンスへ集約します。
+  void update(AppPreferences next, {bool persist = true}) {
+    if (_disposed) return;
+    if (next == _preferences) {
+      if (persist && _hasPendingWrite) {
+        flush();
+      }
+      return;
+    }
+    if (persist) {
+      _persistTimer?.cancel();
+      library.writeAppSettings(next.toJson());
+      _hasPendingWrite = false;
+    } else {
+      _hasPendingWrite = true;
+      _persistTimer?.cancel();
+      _persistTimer = Timer(saveDebounceDelay, () {
+        if (!_disposed) {
+          flush();
+        }
+      });
+    }
     _preferences = next;
+    _syncThemeNotifier();
     notifyListeners();
   }
 
@@ -829,20 +1038,20 @@ class AppPreferencesController extends ChangeNotifier {
       update(_preferences.copyWith(editorFontFamily: family));
 
   /// 本文文字サイズを更新します。
-  void setEditorFontSize(double size) =>
-      update(_preferences.copyWith(editorFontSize: size));
+  void setEditorFontSize(double size, {bool persist = true}) =>
+      update(_preferences.copyWith(editorFontSize: size), persist: persist);
 
   /// 本文行間倍率を更新します。
-  void setEditorLineHeight(double height) =>
-      update(_preferences.copyWith(editorLineHeight: height));
+  void setEditorLineHeight(double height, {bool persist = true}) =>
+      update(_preferences.copyWith(editorLineHeight: height), persist: persist);
 
   /// 本文左右余白を更新します。
   void setEditorHorizontalMargin(EditorHorizontalMargin margin) =>
       update(_preferences.copyWith(editorHorizontalMargin: margin));
 
   /// 大画面表示時の本文最大行幅を更新します。
-  void setEditorMaxWidth(double width) =>
-      update(_preferences.copyWith(editorMaxWidth: width));
+  void setEditorMaxWidth(double width, {bool persist = true}) =>
+      update(_preferences.copyWith(editorMaxWidth: width), persist: persist);
 
   /// 入力補助ツールの構成一覧を更新します。
   void setMarkupTools(List<MarkupToolConfig> tools) =>
