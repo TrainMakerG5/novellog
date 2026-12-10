@@ -303,6 +303,61 @@ class ProjectConfig {
     }
   }
 
+  /// フォルダの改名・移動に追従して `.novellog.json` の明示的な役割パスを更新します。
+  ///
+  /// 設定ファイルが存在しない場合や破損して読み込めない場合は既存ファイルを変更せず `false` を返します。
+  static bool updateDirectoriesOnMove(
+    Directory project,
+    String oldRelativePath,
+    String newRelativePath,
+  ) {
+    final normalizedOld = _normalizeSlashPath(oldRelativePath);
+    final normalizedNew = _normalizeSlashPath(newRelativePath);
+    if (normalizedOld.isEmpty ||
+        normalizedNew.isEmpty ||
+        normalizedOld == normalizedNew) {
+      return false;
+    }
+    final root = Directory(p.normalize(project.absolute.path));
+    final target = File(p.join(root.path, fileName));
+    if (FileSystemEntity.typeSync(target.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return false;
+    }
+    final ProjectConfig current;
+    try {
+      current = load(root);
+    } on ProjectConfigException {
+      return false;
+    } on FileSystemException {
+      return false;
+    }
+    if (current.directories.isEmpty) return false;
+
+    var changed = false;
+    final updated = <DirectoryRole, String>{};
+    for (final entry in current.directories.entries) {
+      final value = _normalizeSlashPath(entry.value);
+      if (value == normalizedOld) {
+        updated[entry.key] = normalizedNew;
+        changed = true;
+      } else if (value.startsWith('$normalizedOld/')) {
+        updated[entry.key] =
+            '$normalizedNew${value.substring(normalizedOld.length)}';
+        changed = true;
+      } else {
+        updated[entry.key] = entry.value;
+      }
+    }
+    if (!changed) return false;
+
+    current.copyWith(directories: updated).save(root);
+    return true;
+  }
+
+  static String _normalizeSlashPath(String raw) =>
+      raw.trim().replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+
   /// 未知の項目を保持し、同じファイルシステム内で設定を原子的に置換します。
   void save(Directory project) {
     _checkSchemaVersion(schemaVersion);
@@ -338,7 +393,11 @@ class ProjectConfig {
       temporary.writeAsStringSync('$json\n', flush: true);
       _checkProjectDirectory(root);
       _configFileType(target);
-      temporary.renameSync(target.path);
+      try {
+        temporary.renameSync(target.path);
+      } on FileSystemException {
+        throw const ProjectConfigException('プロジェクト設定ファイルを保存できませんでした。');
+      }
     } finally {
       try {
         _checkProjectDirectory(root);

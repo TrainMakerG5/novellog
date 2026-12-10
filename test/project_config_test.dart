@@ -363,6 +363,32 @@ void main() {
     );
     expect(noTitle.formatCommitMessage(), '/0/');
   });
+
+  test('フォルダ改名・移動時に .novellog.json の明示役割パスが追従し、破損設定は変更しない', () {
+    const ProjectConfig(
+      title: '星読みの庭',
+      directories: {
+        DirectoryRole.characters: '資料/人物',
+        DirectoryRole.references: '資料/世界観/地理',
+        DirectoryRole.manuscripts: '本文',
+      },
+    ).save(project);
+
+    expect(
+      ProjectConfig.updateDirectoriesOnMove(project, '資料', '設定資料'),
+      isTrue,
+    );
+    final updated = ProjectConfig.load(project);
+    expect(updated.directories[DirectoryRole.characters], '設定資料/人物');
+    expect(updated.directories[DirectoryRole.references], '設定資料/世界観/地理');
+    expect(updated.directories[DirectoryRole.manuscripts], '本文');
+
+    // 破損した .novellog.json は上書きせず false を返します。
+    final broken = File(p.join(project.path, ProjectConfig.fileName))
+      ..writeAsStringSync('{invalid-json');
+    expect(ProjectConfig.updateDirectoriesOnMove(project, '本文', '原稿'), isFalse);
+    expect(broken.readAsStringSync(), '{invalid-json');
+  });
 }
 
 bool _createLink(Link link, String target) {

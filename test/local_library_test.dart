@@ -359,4 +359,20 @@ void main() {
     );
     expect(blockingFile.readAsStringSync(), '既存ファイル');
   });
+
+  test('親プロジェクトが削除済みの原稿を復元しても孤立プロジェクトを生成せず拒否する', () {
+    final draft = library.createDraft(project, '序章.md')
+      ..writeAsStringSync('霧の朝');
+    library.trash(draft);
+    final draftTrash = library.trashItems().single;
+
+    library.trashProject(project);
+    expect(library.projects(), isEmpty);
+
+    expect(
+      () => library.restoreTrashItem(draftTrash),
+      throwsA(isA<LibraryException>()),
+    );
+    expect(library.projects(), isEmpty);
+  });
 }

@@ -282,6 +282,59 @@ void main() {
     expect(GitHubConnection.installationPage('novellog/extra'), isNull);
     expect(GitHubConnection.installationPage('-invalid'), isNull);
   });
+
+  test('期限切れ付近の並列呼び出しでもトークン更新は 1 回に集約される', () async {
+    var refreshRequests = 0;
+    final github = connection((request) async {
+      if (request.url.path == '/login/oauth/access_token') {
+        refreshRequests++;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        return json({
+          'access_token': 'refreshed-token-$refreshRequests',
+          'expires_in': 3600,
+          'refresh_token': 'rotated-refresh-$refreshRequests',
+        });
+      }
+      fail('unexpected request: ${request.url}');
+    });
+
+    await const FlutterSecureStorage().write(
+      key: 'novellog.github.session.test-client',
+      value: jsonEncode({
+        'login': 'writer',
+        'token': 'expiring-token',
+        'refreshToken': 'old-refresh',
+        'expires': now
+            .add(const Duration(seconds: 30))
+            .toUtc()
+            .toIso8601String(),
+      }),
+    );
+
+    final tokens = await Future.wait([
+      github.withAccessToken((token) async => token),
+      github.withAccessToken((token) async => token),
+    ]);
+
+    expect(refreshRequests, 1);
+    expect(tokens, ['refreshed-token-1', 'refreshed-token-1']);
+  });
+
+  test('保存済みセッション JSON が破損している場合は削除して再連携例外へ変換する', () async {
+    await const FlutterSecureStorage().write(
+      key: 'novellog.github.session.test-client',
+      value: '{corrupted-session',
+    );
+    final github = connection((_) async => json({}));
+
+    await expectLater(github.connectedLogin(), throwsA(isA<GitHubException>()));
+    expect(
+      await const FlutterSecureStorage().read(
+        key: 'novellog.github.session.test-client',
+      ),
+      isNull,
+    );
+  });
 }
 
 class _RecordingCloner implements GitCloner {

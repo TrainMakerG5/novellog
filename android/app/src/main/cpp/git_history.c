@@ -55,6 +55,8 @@ static int open_verified_repo(git_repository **out, const char *path)
             trailing_separator ? "" : "/") ||
         !has_directory_suffix(git_repository_path(*out), path,
             trailing_separator ? ".git/" : "/.git/")) {
+        git_repository_free(*out);
+        *out = NULL;
         return NOVELLOG_HISTORY_FAILED;
     }
     return NOVELLOG_HISTORY_OK;
@@ -216,8 +218,8 @@ int novellog_git_commit(
         git_commit_create(&commit, snapshot.repo, NULL, signature, signature,
             NULL, message, snapshot.candidate, 1, parents) < 0 ||
         git_transaction_set_target(transaction, branch, &commit, signature, "commit: Novellog") < 0 ||
-        git_index_write(snapshot.index) < 0 ||
-        git_transaction_commit(transaction) < 0) {
+        git_transaction_commit(transaction) < 0 ||
+        git_index_write(snapshot.index) < 0) {
         goto done;
     }
     result = NOVELLOG_HISTORY_OK;

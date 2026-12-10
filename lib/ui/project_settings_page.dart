@@ -237,6 +237,7 @@ class _ProjectSettingsPageState extends State<ProjectSettingsPage> {
   }
 
   void _save() {
+    if (_loadError != null) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     final titleText = _titleController.text.trim();
@@ -392,7 +393,7 @@ class _ProjectSettingsPageState extends State<ProjectSettingsPage> {
             ),
             SizedBox(height: tokens.spacing.xl),
             FilledButton.icon(
-              onPressed: _save,
+              onPressed: _loadError == null ? _save : null,
               icon: const Icon(Icons.save_outlined),
               label: const Text('設定を保存'),
             ),

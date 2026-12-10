@@ -13,7 +13,9 @@ import 'package:novellog/github/git_sync.dart';
 import 'package:novellog/github/github_connection.dart';
 import 'package:novellog/local_library.dart';
 import 'package:novellog/main.dart';
+import 'package:novellog/project/project_config.dart';
 import 'package:novellog/ui/git_history_page.dart';
+import 'package:novellog/ui/project_settings_page.dart';
 import 'package:novellog/ui/workspace_session.dart';
 import 'package:path/path.dart' as p;
 
@@ -786,6 +788,46 @@ void main() {
     expect(sidePanelBuilds, buildsAfterOpen);
     expect(find.textContaining('13 文字'), findsOneWidget);
   });
+
+  testWidgets(
+    'ProjectSettingsPage は .novellog.json 読込失敗時に下部保存ボタンも無効化して上書きを防ぐ',
+    (tester) async {
+      final root = Directory.systemTemp.createTempSync(
+        'novellog-settings-broken-',
+      );
+      addTearDown(() => root.deleteSync(recursive: true));
+      final library = LocalLibrary(root);
+      final project = library.createProject('壊れた設定テスト');
+      final configFile = File(p.join(project.path, ProjectConfig.fileName))
+        ..writeAsStringSync('{broken-json');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProjectSettingsPage(library: library, project: project),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 上部の保存ボタンだけでなく、下部の「設定を保存」ボタンも無効化されています。
+      final topSave = tester.widget<TextButton>(
+        find.widgetWithText(TextButton, '保存'),
+      );
+      expect(topSave.onPressed, isNull);
+
+      final bottomSaveFinder = find.widgetWithText(FilledButton, '設定を保存');
+      await tester.scrollUntilVisible(
+        bottomSaveFinder,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final bottomSave = tester.widget<FilledButton>(bottomSaveFinder);
+      expect(bottomSave.onPressed, isNull);
+
+      await tester.tap(bottomSaveFinder);
+      await tester.pumpAndSettle();
+      expect(configFile.readAsStringSync(), '{broken-json');
+    },
+  );
 }
 
 Future<GitSyncCoordinator> _buildSignedInCoordinator(

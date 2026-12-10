@@ -38,8 +38,13 @@ static int open_verified_repo(git_repository **out, const char *path)
     if (git_repository_open_ext(out, path, GIT_REPOSITORY_OPEN_NO_SEARCH, NULL) < 0) {
         return -1;
     }
-    if (!has_directory_suffix(git_repository_workdir(*out), path, "/") ||
-        !has_directory_suffix(git_repository_path(*out), path, "/.git/")) {
+    size_t path_len = strlen(path);
+    int trailing_separator = path_len > 0 &&
+        (path[path_len - 1] == '/' || path[path_len - 1] == '\\');
+    if (!has_directory_suffix(git_repository_workdir(*out), path,
+            trailing_separator ? "" : "/") ||
+        !has_directory_suffix(git_repository_path(*out), path,
+            trailing_separator ? ".git/" : "/.git/")) {
         git_repository_free(*out);
         *out = NULL;
         return -1;
