@@ -34,6 +34,12 @@ GitHub の認証とアクセス可能なリポジトリの列挙は `GitHubConne
 
 リポジトリ一覧は GitHub App のインストールと、各インストールでユーザーに許可されたリポジトリをページ単位で取得する。 [インストール用 REST API](https://docs.github.com/en/rest/apps/installations)
 
+## Android の日本語入力
+
+Flutter の Android 入力接続では、接続を閉じる際に未完了の一括編集を終了します。Flutter 3.50.1 の `InputConnectionAdaptor.closeConnection()` は、`endBatchEdit()` と呼び出し元で同じ深さを減らすため、編集が入れ子の状態で接続が切り替わると、Android 側から本文欄への通知が止まる場合があります。
+
+Android ビルドで Gradle のクラス変換を使い、Flutter の `InputConnectionAdaptor` にある重複した減算だけを取り除きます。既知の命令列に一致した場合に適用し、Flutter SDK や共有キャッシュには変更を加えません。Flutter を更新する際は同等の修正が取り込まれたことを確認し、組み込まれた時点でこの変換を削除します。
+
 ## Android でのネイティブ Git 実装
 
 Dart の `GitCloner`・`GitHistory`・`GitSyncCoordinator` を Android の MethodChannel と JNI（`AndroidGitHistory.kt`, `git_bridge.c`, `git_history.c`, `git_sync.c`）で実装する。libgit2 1.9.7 と Mbed TLS 3.6.8 を静的リンクし、認証トークンは GitHub HTTPS 接続の認証コールバックに渡し、リモート URL には含めない。端末が信頼する最新の CA 証明書で検証し、HTTP リダイレクトを無効にする。Debug ビルド限定で `AndroidGitDebugLog` から操作名・マップ済みコード・例外クラス名・libgit2 の数値コード（`rc` / `klass`）のみを `Log.e` へ出力し、トークンや URL・生エラーメッセージは記録しない。依存ライブラリのライセンスは APK の `assets/licenses` に同梱する。
